@@ -50,24 +50,6 @@ proc createTestImage(size = 256): Image =
   for i in 0 ..< result.data.len:
     result.data[i] = (result.data[i] - lo) / range
 
-proc drawKeypoints(image: Image, keypoints: seq[Keypoint]): Image =
-  ## Cheap raster visualization: white circles + orientation ticks.
-  result = image.clone()
-  for kp in keypoints:
-    let cx = int(kp.x)
-    let cy = int(kp.y)
-    let radius = max(1, int(kp.scale))
-    for angleStep in 0 ..< 360:
-      let angle = float64(angleStep) * PI / 180.0
-      let x = cx + int(round(float64(radius) * cos(angle)))
-      let y = cy + int(round(float64(radius) * sin(angle)))
-      if x >= 0 and x < result.w and y >= 0 and y < result.h:
-        result[y, x] = 1.0
-    let tipX = cx + int(round(float64(radius) * cos(kp.orientation)))
-    let tipY = cy + int(round(float64(radius) * sin(kp.orientation)))
-    if tipX >= 0 and tipX < result.w and tipY >= 0 and tipY < result.h:
-      result[tipY, tipX] = 0.0
-
 proc report(name: string, keypoints: seq[Keypoint]) =
   if keypoints.len == 0:
     echo &"   {name}: no keypoints"
@@ -120,8 +102,8 @@ proc main() =
     echo &"   all matches are self-matches: {allIdentical}"
 
   echo "\n5. Writing visualization..."
-  saveImage(drawKeypoints(image, keypoints), "keypoints_output.pgm")
-  echo "   wrote keypoints_output.pgm"
+  saveKeypointsImage(image, keypoints, "keypoints_output.png", radiusScale = 3.0)
+  echo "   wrote keypoints_output.png"
 
   echo "\nDone."
 

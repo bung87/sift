@@ -12,6 +12,7 @@ import ./[
   test_sift,
   test_template_library,
   test_io,
+  test_pixie_io,
   test_parity,
 ]
 

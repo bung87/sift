@@ -1,118 +1,133 @@
-## Minimal dependency-free image I/O (PGM/PPM, a.k.a. PNM).
+## Image I/O and visualization.
 ##
-## Pillow is not available in Nim, so this module covers the common
-## netpbm formats.  `loadImage` always returns a normalized grayscale
-## `Image` (values in [0, 1]); color input is converted with the same
-## Rec. 709 weights used by preprocessing.
+## Decoding and PNG/BMP/QOI/PPM encoding are handled by
+## [pixie](https://github.com/treeform/pixie); the numerical core of the
+## library stays dependency-free.  Netpbm input (`P2`/`P3`/`P5`/`P6`, ASCII
+## and 16-bit) is served by `sift/pnm`, which also provides the PGM writer.
+##
+## `loadImage` always returns a normalized grayscale `Image` (values in
+## [0, 1]); color input is converted with the same Rec. 709 weights used by
+## preprocessing.
 
-import std/[os, strutils]
+import std/[math, os, strutils]
+import pixie except Image
 import ./core
+import ./config
+import ./pnm
 import ./preprocessing
 
-proc skipSpaceAndComments(data: string, pos: var int) =
-  while pos < data.len:
-    if data[pos] in {' ', '\t', '\r', '\n', '\v', '\f'}:
-      inc pos
-    elif data[pos] == '#':
-      while pos < data.len and data[pos] != '\n':
-        inc pos
-    else:
-      break
-
-proc readToken(data: string, pos: var int): string =
-  skipSpaceAndComments(data, pos)
-  let start = pos
-  while pos < data.len and data[pos] notin {' ', '\t', '\r', '\n', '\v', '\f', '#'}:
-    inc pos
-  data[start ..< pos]
-
-proc readInt(data: string, pos: var int): int =
-  let token = readToken(data, pos)
-  if token.len == 0:
-    raise newException(IOError, "unexpected end of PNM header")
-  parseInt(token)
-
-proc loadImage*(path: string): Image =
-  ## Load a PGM (P2/P5) or PPM (P3/P6) file as normalized grayscale.
-  if not fileExists(path):
-    raise newException(IOError, "image not found: " & path)
-
-  let data = readFile(path)
-  var pos = 0
-  let magic = readToken(data, pos)
-  if magic notin ["P2", "P3", "P5", "P6"]:
-    raise newException(IOError, "unsupported PNM magic: " & magic)
-
-  let width = readInt(data, pos)
-  let height = readInt(data, pos)
-  let maxVal = readInt(data, pos)
-  if width <= 0 or height <= 0 or maxVal <= 0:
-    raise newException(IOError, "invalid PNM header")
-
-  let isColor = magic in ["P3", "P6"]
-  let isBinary = magic in ["P5", "P6"]
-  let channels = if isColor: 3 else: 1
-  let count = width * height * channels
-  var samples = newSeq[float64](count)
-
-  if isBinary:
-    # Exactly one whitespace character separates the header from the raster.
-    if pos < data.len and data[pos] == '\r' and pos + 1 < data.len and data[pos + 1] == '\n':
-      pos += 2
-    elif pos < data.len and data[pos] in {' ', '\t', '\r', '\n'}:
-      inc pos
-
-    if maxVal < 256:
-      if pos + count > data.len:
-        raise newException(IOError, "truncated PNM raster")
-      for i in 0 ..< count:
-        samples[i] = float64(uint8(data[pos + i]))
-      pos += count
-    else:
-      if pos + count * 2 > data.len:
-        raise newException(IOError, "truncated 16-bit PNM raster")
-      for i in 0 ..< count:
-        let hi = uint16(uint8(data[pos + i * 2]))
-        let lo = uint16(uint8(data[pos + i * 2 + 1]))
-        samples[i] = float64((hi shl 8) or lo)
-      pos += count * 2
-  else:
-    for i in 0 ..< count:
-      samples[i] = float64(readInt(data, pos))
-
-  let scale = 1.0 / float64(maxVal)
-  result = initImage(height, width)
-  if channels == 1:
-    for i in 0 ..< width * height:
-      result.data[i] = samples[i] * scale
-  else:
-    for i in 0 ..< width * height:
-      result.data[i] = (redWeight * samples[i * 3] +
-                        greenWeight * samples[i * 3 + 1] +
-                        blueWeight * samples[i * 3 + 2]) * scale
-
-proc saveImage*(image: Image, path: string, normalize = true) =
-  ## Write a grayscale PGM (P5) file.
-  ##
-  ## With `normalize = true`, values in [0, 1] are scaled to 0..255; other
-  ## ranges are clipped to 0..255.
-  var scale = 1.0
-  var shift = 0.0
-  if normalize:
-    let (lo, hi) = image.minMax()
-    if hi <= 1.0 and lo >= 0.0:
-      scale = 255.0
-    elif hi > 255.0 or lo < 0.0:
-      shift = -lo
-      scale = 255.0 / max(hi - lo, 1e-12)
-
+proc ensureParentDir(path: string) =
   let parent = parentDir(path)
   if parent.len > 0 and not dirExists(parent):
     createDir(parent)
 
-  var outData = newString(image.data.len)
-  for i in 0 ..< image.data.len:
-    let v = (image.data[i] + shift) * scale
-    outData[i] = char(int(clampf(roundHalfEven(v), 0.0, 255.0)))
+proc fromPixie*(image: pixie.Image): Image =
+  ## Convert a pixie bitmap to normalized grayscale.
+  ##
+  ## Channels are read as straight (non-premultiplied) alpha, and alpha itself
+  ## is ignored, matching Pillow's `convert("L")` behaviour.
+  result = initImage(image.height, image.width)
+  for i in 0 ..< result.data.len:
+    let c = pixie.rgba(image.data[i])
+    result.data[i] = (redWeight * float64(c.r) +
+                      greenWeight * float64(c.g) +
+                      blueWeight * float64(c.b)) / 255.0
 
-  writeFile(path, "P5\n" & $image.w & " " & $image.h & "\n255\n" & outData)
+proc toPixie*(image: Image, normalize = true): pixie.Image =
+  ## Convert to an 8-bit grayscale pixie bitmap.
+  ##
+  ## Quantization is identical to `saveImage`/`savePgm`.
+  let samples = quantize8(image, normalize)
+  result = pixie.newImage(image.w, image.h)
+  for i in 0 ..< samples.len:
+    let v = samples[i]
+    result.data[i] = pixie.rgbx(v, v, v, 255)
+
+proc decodeImageBytes*(data: string, name = ""): Image =
+  ## Decode an in-memory image (netpbm or any pixie-supported format).
+  if data.len >= 2 and data[0] == 'P' and data[1] in {'2', '3', '5', '6'}:
+    result = parsePnm(data)
+  else:
+    try:
+      result = fromPixie(pixie.decodeImage(data))
+    except pixie.PixieError as e:
+      let prefix = if name.len > 0: name & ": " else: ""
+      raise newException(IOError, prefix & e.msg, e)
+
+proc loadImage*(path: string): Image =
+  ## Load an image as normalized grayscale.
+  ##
+  ## Supported formats: PGM (`P2`/`P5`, 8- and 16-bit), PPM (`P3`/`P6`,
+  ## 8- and 16-bit), PNG, JPEG, BMP, GIF and QOI.  The extension is not
+  ## consulted; the content is sniffed.
+  if not fileExists(path):
+    raise newException(IOError, "image not found: " & path)
+  decodeImageBytes(readFile(path), path)
+
+proc saveImage*(image: Image, path: string, normalize = true) =
+  ## Write an image, choosing the encoder from the file extension.
+  ##
+  ## - `.pgm`, `.pnm`: 8-bit binary PGM, written without pixie
+  ## - `.png`, `.bmp`, `.qoi`, `.ppm`: pixie encoders
+  ##
+  ## pixie decodes JPEG and GIF but cannot encode them, so those extensions
+  ## raise `IOError` (write a PNG instead).
+  ensureParentDir(path)
+
+  case splitFile(path).ext.toLowerAscii
+  of ".pgm", ".pnm":
+    savePgm(image, path, normalize)
+  of ".png", ".bmp", ".qoi", ".ppm":
+    try:
+      pixie.writeFile(toPixie(image, normalize), path)
+    except pixie.PixieError as e:
+      raise newException(IOError, path & ": " & e.msg, e)
+  else:
+    raise newException(IOError,
+      "unsupported image extension for writing: \"" &
+      splitFile(path).ext & "\" (use .png, .bmp, .qoi, .ppm or .pgm)")
+
+proc drawKeypoints*(
+  image: Image,
+  keypoints: openArray[Keypoint],
+  normalize = true,
+  radiusScale = 1.0,
+): pixie.Image =
+  ## Render keypoints over `image`: a green circle of radius
+  ## `keypoint.scale * radiusScale` plus a red orientation tick.
+  ##
+  ## This replaces the hand-rolled raster loop from the Python example.
+  result = toPixie(image, normalize)
+  let ctx = pixie.newContext(result)
+  ctx.lineWidth = 1.5
+  for kp in keypoints:
+    let radius = max(1.0, kp.scale * radiusScale)
+    let cx = float32(kp.x)
+    let cy = float32(kp.y)
+    let r = float32(radius)
+
+    ctx.strokeStyle = pixie.rgb(0, 220, 0)
+    ctx.strokeCircle(pixie.Circle(pos: pixie.vec2(cx, cy), radius: r))
+
+    ctx.strokeStyle = pixie.rgb(255, 70, 70)
+    ctx.strokeSegment(
+      cx,
+      cy,
+      cx + r * float32(cos(kp.orientation)),
+      cy + r * float32(sin(kp.orientation)),
+    )
+
+proc saveKeypointsImage*(
+  image: Image,
+  keypoints: openArray[Keypoint],
+  path: string,
+  normalize = true,
+  radiusScale = 1.0,
+) =
+  ## Write a keypoint visualization to `path` (see `drawKeypoints`).
+  ensureParentDir(path)
+  let rendered = drawKeypoints(image, keypoints, normalize, radiusScale)
+  try:
+    pixie.writeFile(rendered, path)
+  except pixie.PixieError as e:
+    raise newException(IOError, path & ": " & e.msg, e)

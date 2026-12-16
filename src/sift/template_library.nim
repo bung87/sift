@@ -15,7 +15,8 @@ import ./io
 
 const
   LibraryMagic = "NIMSIFT1"
-  DefaultImageExtensions = @[".pgm", ".ppm", ".pnm"]
+  DefaultImageExtensions = @[".pgm", ".ppm", ".pnm", ".png", ".jpg",
+                             ".jpeg", ".bmp", ".gif", ".qoi"]
 
 type
   TemplateMatch* = object

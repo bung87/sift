@@ -8,9 +8,11 @@ nimcache/
 *.o
 tests/test_all
 tests/test_parity
+tests/test_pixie_io
 examples/basic_detection
 
 # Generated example output
+keypoints_output.png
 keypoints_output.pgm
 
 # Compiled images, but keep fixtures

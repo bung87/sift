@@ -1,14 +1,15 @@
 # Package
 
-version       = "1.0.0"
+version       = "1.1.0"
 author        = "bung87"
-description   = "Scale-Invariant Feature Transform (SIFT) implemented from scratch in dependency-free Nim"
+description   = "Scale-Invariant Feature Transform (SIFT) implemented from scratch in Nim, with pixie-based image I/O"
 license       = "MIT"
 srcDir        = "src"
 bin           = @[]
 skipDirs      = @["upstream", ".venv", ".git", ".github"]
 
 requires "nim >= 2.0.0"
+requires "pixie >= 6.0.0"
 
 task test, "Run the test suite":
   exec "nim c -r --hints:off -d:release --path:src tests/test_all.nim"

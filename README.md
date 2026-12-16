@@ -1,15 +1,18 @@
-# SIFT — Scale-Invariant Feature Transform in pure Nim
+# SIFT — Scale-Invariant Feature Transform in Nim
 
-A from-scratch port of [DataEdd/SIFT](https://github.com/DataEdd/SIFT) to idiomatic,
-dependency-free Nim. No OpenCV, no Arraymancer, no numeric packages — just the
-standard library. The full pipeline is implemented: Gaussian scale space,
-Difference of Gaussians, sub-pixel keypoint localization, orientation
-assignment, 128-D descriptors and descriptor matching with Lowe's ratio test.
+A from-scratch port of [DataEdd/SIFT](https://github.com/DataEdd/SIFT) to idiomatic
+Nim. The numerical pipeline is dependency-free — no OpenCV, no Arraymancer, no
+numeric packages, just the standard library. Image decoding, encoding and
+keypoint rendering are delegated to [pixie](https://github.com/treeform/pixie),
+a pure-Nim 2D graphics library. The full pipeline is implemented: Gaussian
+scale space, Difference of Gaussians, sub-pixel keypoint localization,
+orientation assignment, 128-D descriptors and descriptor matching with Lowe's
+ratio test.
 
 ```nim
 import sift
 
-let image = loadImage("photo.pgm")
+let image = loadImage("photo.png")
 let detector = initSIFT()
 let (keypoints, descriptors) = detector.detectAndCompute(image)
 
@@ -18,7 +21,8 @@ echo keypoints.len, " keypoints, ", descriptors.len, " descriptors"
 
 ## Installation
 
-Nim 2.0 or newer; nothing else is required.
+Nim 2.0 or newer. Image I/O needs [pixie](https://github.com/treeform/pixie);
+`nimble` installs it (and its pure-Nim dependencies) automatically.
 
 ```sh
 nimble install            # or add this directory to your path
@@ -32,8 +36,8 @@ Import the umbrella module `sift`, or a specific stage module
 ```nim
 import sift
 
-# 1. Load an image (PGM/PPM) as normalized grayscale
-let image = loadImage("scene.pgm")
+# 1. Load an image (PNG/JPEG/BMP/GIF/QOI/PNM) as normalized grayscale
+let image = loadImage("scene.png")
 
 # 2. Detect and describe
 let detector = initSIFT()
@@ -49,7 +53,7 @@ let (points1, points2) = detector.getMatchedPoints(kps1, kps2, matches)
 
 `Image` is a flat `seq[float64]` with `h`/`w` and `image[y, x]` indexing. Values
 are expected in `[0, 1]` unless `normalizeInput = false`. Raw pixel buffers are
-accepted directly, so no decoder is needed when the pixels come from a game
+accepted directly, so a decoder is not needed when the pixels come from a game
 engine, a camera SDK or a GUI toolkit:
 
 ```nim
@@ -69,6 +73,7 @@ let (keypoints, descriptors) =
 | Orientation | `sift/orientation` | Gradient histograms, peak interpolation, dominant orientations |
 | Descriptors | `sift/descriptors` | 4×4×8 = 128-D histograms, trilinear interpolation, L2 normalization |
 | Matching | `sift/matching` | L2 distance matrix, k-NN, ratio test, cross-check |
+| I/O | `sift/io`, `sift/pnm` | pixie-backed decoding/encoding, netpbm codec, keypoint rendering |
 
 Each stage can be used on its own. For example, to inspect the scale space:
 
@@ -133,35 +138,45 @@ query image against all of them, sorted by confidence.
 import sift
 
 let library = initTemplateLibrary()
-discard library.addTemplate(loadImage("logo_a.pgm"), "logo_a")
-discard library.addTemplate(loadImage("logo_b.pgm"), "logo_b")
+discard library.addTemplate(loadImage("logo_a.png"), "logo_a")
+discard library.addTemplate(loadImage("logo_b.png"), "logo_b")
 
-if library.findBestMatch(loadImage("frame.pgm")).isSome:
-  echo "found: ", library.findBestMatch(loadImage("frame.pgm")).get.templateName
+if library.findBestMatch(loadImage("frame.png")).isSome:
+  echo "found: ", library.findBestMatch(loadImage("frame.png")).get.templateName
 
 library.save("templates.nimsift")
 let restored = fromFile("templates.nimsift")
 ```
 
 Persistence uses a small self-describing binary format (the Python version
-pickles, which is not portable). `addTemplatesFromFolder` accepts `.pgm`/`.ppm`
-files, optionally recursive.
+pickles, which is not portable). `addTemplatesFromFolder` accepts the image
+formats listed below, optionally recursive.
 
 ## Image I/O
 
-Nim's standard library has no image decoder, so `sift/io` covers the netpbm
-family:
+`sift/io` wraps pixie and adds the netpbm family plus keypoint rendering:
 
-- `loadImage(path)` — PGM `P2`/`P5`, PPM `P3`/`P6` (8- and 16-bit), converted
-  to normalized grayscale.
-- `saveImage(image, path)` — writes 8-bit `P5` PGM.
+- `loadImage(path)` — PNG, JPEG, BMP, GIF, QOI and netpbm (PGM `P2`/`P5`,
+  PPM `P3`/`P6`, ASCII/binary, 8- and 16-bit). The format is sniffed from the
+  content, not the extension, and the result is normalized grayscale
+  (Rec. 709 weights).
+- `saveImage(image, path)` — picks the encoder from the extension: `.png`,
+  `.bmp`, `.qoi`, `.ppm` through pixie; `.pgm`/`.pnm` through the built-in
+  writer. pixie can decode but not encode JPEG/GIF, so those extensions raise
+  `IOError`.
+- `drawKeypoints(image, keypoints)` and `saveKeypointsImage(image, keypoints,
+  path)` — circles plus orientation ticks for visualization.
+- `toPixie` / `fromPixie` — convert between `sift.Image` and pixie bitmaps
+  when you need drawing or painting.
+- `decodeImageBytes(data)` — same decoding, from memory.
 
-Other formats can be decoded by the caller and passed as pixel buffers, or
-loaded into an `Image` by hand via `initImage`.
+`sift/pnm` is the dependency-free netpbm codec behind PGM output and netpbm
+input, so grayscale pipelines do not depend on pixie's decoders. Other formats
+can still be decoded by the caller and passed as pixel buffers.
 
 ## Testing
 
-164 unit tests plus a numerical parity suite:
+179 unit tests plus a numerical parity suite:
 
 ```sh
 nimble test
@@ -171,8 +186,8 @@ nimble test
 `tests/data/reference.json`, generated from the original NumPy/SciPy code by
 `tools/reference.py`. It checks pyramid shapes, sigmas, pixel samples, DoG
 values, every keypoint field, descriptor norms and values, and the match list
-to ~1e-7 relative error. The fixture is committed, so running the tests needs
-only Nim.
+to ~1e-7 relative error. The fixture is committed, so running the tests only
+needs Nim and pixie.
 
 To regenerate it (Python is required only for this step):
 
@@ -186,7 +201,7 @@ git clone https://github.com/DataEdd/SIFT upstream
 ## Example
 
 ```sh
-nimble example     # builds a synthetic image and prints keypoint statistics
+nimble example     # builds a synthetic image, prints statistics, writes keypoints_output.png
 ```
 
 ## Notes on fidelity
@@ -219,7 +234,8 @@ src/sift/descriptors.nim   128-D descriptors
 src/sift/matching.nim      distances, k-NN, ratio test, cross-check
 src/sift/sift.nim          high-level SIFT object
 src/sift/template_library.nim multi-template database
-src/sift/io.nim            PGM/PPM reader and writer
+src/sift/pnm.nim           dependency-free PGM/PPM codec
+src/sift/io.nim            pixie-backed image I/O and keypoint rendering
 examples/basic_detection.nim
 tests/                     unit tests and parity fixtures
 tools/reference.py         regenerates the parity fixture
