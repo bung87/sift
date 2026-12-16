@@ -5,39 +5,149 @@
 ## window.  The dominant peak gives rotation invariance; secondary peaks above
 ## 80% of the maximum produce additional keypoints.
 
-import std/[math, tables]
+import std/math
 import ./core
 import ./config
 
 type
-  Gradients* = tuple[magnitude, orientation: Image]
+  Gradients* = tuple[magnitude, orientation: GrayImage]
 
-proc computeGradients*(image: Image): Gradients =
+  GradientCache* = object
+    ## Reusable cache of gradient images for (octave, scale) pairs. Sharing it
+    ## between orientation assignment and descriptor computation avoids
+    ## computing the same gradients twice.
+    maxLevels*: int
+    data*: seq[Gradients]
+    ready*: seq[bool]
+    threads*: int
+
+proc initGradientCache*(pyramid: seq[seq[GrayImage]], threads = 1): GradientCache =
+  let maxLevels = if pyramid.len > 0: pyramid[0].len else: 0
+  result.maxLevels = maxLevels
+  result.data = newSeq[Gradients](pyramid.len * maxLevels)
+  result.ready = newSeq[bool](result.data.len)
+  result.threads = threads
+
+{.emit: """
+#include <stddef.h>
+#include <math.h>
+#if defined(__APPLE__)
+#include <dispatch/dispatch.h>
+#define FS_O_HAVE_GCD 1
+#else
+#define FS_O_HAVE_GCD 0
+#endif
+#if defined(_MSC_VER) || defined(__cplusplus)
+#define FS_O_RESTRICT __restrict
+#else
+#define FS_O_RESTRICT restrict
+#endif
+#define FS_O_TWO_PI (2.0 * 3.141592653589793)
+
+static inline void fs_grad_store(double *FS_O_RESTRICT mag,
+                                 double *FS_O_RESTRICT ori,
+                                 size_t idx, double dx, double dy) {
+  mag[idx] = sqrt(dx * dx + dy * dy);
+  double angle = atan2(dy, dx);
+  if (angle < 0.0) {
+    angle += FS_O_TWO_PI;
+  } else if (angle >= FS_O_TWO_PI) {
+    angle = 0.0;
+  }
+  ori[idx] = angle;
+}
+
+static void fs_grad_row(const double *FS_O_RESTRICT src,
+                        double *FS_O_RESTRICT mag,
+                        double *FS_O_RESTRICT ori, int w, int h, int y) {
+  const double *FS_O_RESTRICT row = src + (size_t)y * (size_t)w;
+  double *FS_O_RESTRICT mrow = mag + (size_t)y * (size_t)w;
+  double *FS_O_RESTRICT orow = ori + (size_t)y * (size_t)w;
+  const int hasUD = (y > 0 && y < h - 1);
+  for (int x = 0; x < w; x++) {
+    if (x > 0 && x < w - 1) {
+      const double dx = (row[x + 1] - row[x - 1]) / 2.0;
+      if (hasUD) {
+        const double dy = (row[x + w] - row[x - w]) / 2.0;
+        mrow[x] = sqrt(dx * dx + dy * dy);
+        double angle = atan2(dy, dx);
+        if (angle < 0.0) {
+          angle += FS_O_TWO_PI;
+        } else if (angle >= FS_O_TWO_PI) {
+          angle = 0.0;
+        }
+        orow[x] = angle;
+      } else {
+        fs_grad_store(mrow, orow, (size_t)x, dx, 0.0);
+      }
+    } else if (hasUD) {
+      fs_grad_store(mrow, orow, (size_t)x, 0.0,
+                    (row[x + w] - row[x - w]) / 2.0);
+    } else {
+      fs_grad_store(mrow, orow, (size_t)x, 0.0, 0.0);
+    }
+  }
+}
+
+/* Central-difference gradients with zero-padded derivative rules. */
+static void fs_gradients(const double *FS_O_RESTRICT src,
+                         double *FS_O_RESTRICT mag,
+                         double *FS_O_RESTRICT ori,
+                         int w, int h, int threaded) {
+#if FS_O_HAVE_GCD
+  if (threaded) {
+    dispatch_apply((size_t)h, DISPATCH_APPLY_AUTO, ^(size_t y) {
+      fs_grad_row(src, mag, ori, w, h, (int)y);
+    });
+    return;
+  }
+#else
+  (void)threaded;
+#endif
+  for (int y = 0; y < h; y++) {
+    fs_grad_row(src, mag, ori, w, h, y);
+  }
+}
+""".}
+
+proc fsGradients(src, mag, ori: ptr UncheckedArray[float64], w, h,
+    threaded: cint) {.importc: "fs_gradients", nodecl.}
+
+proc computeGradients*(image: GrayImage, threads = 1): Gradients =
   ## Central-difference gradients.
   ##
   ## `dx = I(x+1, y) - I(x-1, y)`, `dy = I(x, y+1) - I(x, y-1)` (halved), with
-  ## zero borders.  Orientation is wrapped to [0, 2π).
-  result.magnitude = initImage(image.h, image.w)
-  result.orientation = initImage(image.h, image.w)
+  ## zero borders.  Orientation is wrapped to [0, 2π). When `threads > 1`
+  ## rows are processed in parallel on platforms with GCD.
+  let h = image.h
+  let w = image.w
+  result.magnitude = initGrayImage(h, w)
+  result.orientation = initGrayImage(h, w)
+  if w < 3 or h < 3:
+    return
+  let srcData = image.data
+  let src = cast[ptr UncheckedArray[float64]](unsafeAddr srcData[0])
+  let magPtr = cast[ptr UncheckedArray[float64]](addr result.magnitude.data[0])
+  let oriPtr = cast[ptr UncheckedArray[float64]](addr result.orientation.data[0])
+  fsGradients(src, magPtr, oriPtr, cint(w), cint(h),
+      cint(if threads > 1: 1 else: 0))
 
-  for y in 0 ..< image.h:
-    for x in 0 ..< image.w:
-      var dx = 0.0
-      var dy = 0.0
-      if x > 0 and x < image.w - 1:
-        dx = (image[y, x + 1] - image[y, x - 1]) / 2.0
-      if y > 0 and y < image.h - 1:
-        dy = (image[y + 1, x] - image[y - 1, x]) / 2.0
-
-      result.magnitude[y, x] = sqrt(dx * dx + dy * dy)
-      result.orientation[y, x] = wrap2Pi(arctan2(dy, dx))
+proc getGradients*(cache: var GradientCache, pyramid: seq[seq[GrayImage]],
+    octaveIdx, scaleIdx: int): ptr Gradients =
+  ## Borrow the cached gradients for one (octave, scale) level, computing them
+  ## on first use. The returned pointer stays valid while `cache` is alive.
+  let idx = octaveIdx * cache.maxLevels + scaleIdx
+  if not cache.ready[idx]:
+    cache.data[idx] = computeGradients(pyramid[octaveIdx][scaleIdx], cache.threads)
+    cache.ready[idx] = true
+  addr cache.data[idx]
 
 proc gaussianWeight*(distance, sigma: float64): float64 =
   ## `exp(-d² / (2σ²))`.
   exp(-(distance * distance) / (2.0 * sigma * sigma))
 
 proc buildOrientationHistogram*(
-  magnitude, orientation: Image,
+  magnitude, orientation: GrayImage,
   centerX, centerY, scale: float64,
   numBins = 36,
 ): seq[float64] =
@@ -56,26 +166,55 @@ proc buildOrientationHistogram*(
   let yMax = min(magnitude.h - 1, cy + radius)
   let xMin = max(0, cx - radius)
   let xMax = min(magnitude.w - 1, cx + radius)
+  if xMin > xMax or yMin > yMax:
+    return
 
+  let w = magnitude.w
+  let magData = magnitude.data
+  let oriData = orientation.data
+  let magPtr = cast[ptr UncheckedArray[float64]](unsafeAddr magData[0])
+  let oriPtr = cast[ptr UncheckedArray[float64]](unsafeAddr oriData[0])
+
+  # The Gaussian window is separable: exp(-(dx^2 + dy^2) / 2σ^2) factors into
+  # an x term and a y term, so only O(width + height) exponentials are needed.
+  let invTwoSigmaSq = 1.0 / (2.0 * windowSigma * windowSigma)
+  let radiusSq = float64(radius) * float64(radius)
   let binWidth = TwoPi / float64(numBins)
+  let cols = xMax - xMin + 1
+  let rows = yMax - yMin + 1
+  var xSq = newSeq[float64](cols)
+  var xWeight = newSeq[float64](cols)
+  var ySq = newSeq[float64](rows)
+  var yWeight = newSeq[float64](rows)
+  for x in xMin .. xMax:
+    let dx = float64(x) - centerX
+    let d2 = dx * dx
+    xSq[x - xMin] = d2
+    xWeight[x - xMin] = exp(-d2 * invTwoSigmaSq)
+  for y in yMin .. yMax:
+    let dy = float64(y) - centerY
+    let d2 = dy * dy
+    ySq[y - yMin] = d2
+    yWeight[y - yMin] = exp(-d2 * invTwoSigmaSq)
 
   for y in yMin .. yMax:
+    let rowBase = y * w
+    let wy = yWeight[y - yMin]
+    let dy2 = ySq[y - yMin]
     for x in xMin .. xMax:
-      let dx = float64(x) - centerX
-      let dy = float64(y) - centerY
-      let distance = sqrt(dx * dx + dy * dy)
-      if distance > float64(radius):
+      let xi = x - xMin
+      if sqrt(xSq[xi] + dy2) > float64(radius):
         continue
-
-      let weight = gaussianWeight(distance, windowSigma)
-      let mag = magnitude[y, x]
-      let ori = orientation[y, x]
-      let contribution = weight * mag
+      let idx = rowBase + x
+      let mag = magPtr[idx]
+      let ori = oriPtr[idx]
+      let contribution = wy * xWeight[xi] * mag
 
       let binFloat = ori / binWidth
-      let binLow = int(floor(binFloat)) mod numBins
+      let fl = floor(binFloat)
+      let binLow = int(fl) mod numBins
       let binHigh = (binLow + 1) mod numBins
-      let frac = binFloat - floor(binFloat)
+      let frac = binFloat - fl
 
       result[binLow] += contribution * (1.0 - frac)
       result[binHigh] += contribution * frac
@@ -123,47 +262,47 @@ proc findOrientationPeaks*(
 
 proc assignOrientations*(
   keypoints: seq[Keypoint],
-  gaussianPyramid: seq[seq[Image]],
+  gaussianPyramid: seq[seq[GrayImage]],
   config: SIFTConfig,
+  gradientCache: var GradientCache,
 ): seq[Keypoint] =
-  ## Assign one or more dominant orientations to every keypoint.
+  ## Assign one or more dominant orientations to every keypoint, reusing and
+  ## populating `gradientCache`.
   result = @[]
-  var gradientCache = initTable[(int, int), Gradients]()
+  if keypoints.len == 0:
+    return
 
-  for kp in keypoints:
-    let octaveIdx = kp.octave
-    let octave = gaussianPyramid[octaveIdx]
-
-    var sigmas = newSeq[float64](octave.len)
-    for i in 0 ..< octave.len:
-      sigmas[i] = config.sigmaInitial *
-                  pow(2.0, float64(i) / float64(config.scalesPerOctave))
-
-    let kpSigmaInOctave =
-      if config.upscaleFirstOctave:
-        kp.scale / pow(2.0, float64(octaveIdx - 1))
-      else:
-        kp.scale / pow(2.0, float64(octaveIdx))
-
-    var scaleIdx = 0
-    var bestDiff = abs(sigmas[0] - kpSigmaInOctave)
-    for i in 1 ..< sigmas.len:
-      let diff = abs(sigmas[i] - kpSigmaInOctave)
-      if diff < bestDiff:
-        bestDiff = diff
-        scaleIdx = i
-    scaleIdx = max(0, min(scaleIdx, octave.len - 1))
-
-    let cacheKey = (octaveIdx, scaleIdx)
-    if not gradientCache.hasKey(cacheKey):
-      gradientCache[cacheKey] = computeGradients(octave[scaleIdx])
-    let gradients = gradientCache[cacheKey]
-
-    let scaleFactor =
+  # Sigma spacing and octave scale factors only depend on the config, so
+  # compute them once instead of for every keypoint.
+  var sigmas = newSeq[float64](gaussianPyramid[0].len)
+  for i in 0 ..< sigmas.len:
+    sigmas[i] = config.sigmaInitial *
+                pow(2.0, float64(i) / float64(config.scalesPerOctave))
+  var scaleFactors = newSeq[float64](gaussianPyramid.len)
+  for octaveIdx in 0 ..< scaleFactors.len:
+    scaleFactors[octaveIdx] =
       if config.upscaleFirstOctave:
         pow(2.0, float64(octaveIdx - 1))
       else:
         pow(2.0, float64(octaveIdx))
+
+  for kp in keypoints:
+    let octaveIdx = kp.octave
+    let nScales = gaussianPyramid[octaveIdx].len
+    let scaleFactor = scaleFactors[octaveIdx]
+
+    let kpSigmaInOctave = kp.scale / scaleFactor
+
+    var scaleIdx = 0
+    var bestDiff = abs(sigmas[0] - kpSigmaInOctave)
+    for i in 1 ..< nScales:
+      let diff = abs(sigmas[i] - kpSigmaInOctave)
+      if diff < bestDiff:
+        bestDiff = diff
+        scaleIdx = i
+    scaleIdx = max(0, min(scaleIdx, nScales - 1))
+
+    let gradients = gradientCache.getGradients(gaussianPyramid, octaveIdx, scaleIdx)
 
     let localX = kp.x / scaleFactor
     let localY = kp.y / scaleFactor
@@ -190,3 +329,12 @@ proc assignOrientations*(
         orientation: ori,
         response: kp.response,
       )
+
+proc assignOrientations*(
+  keypoints: seq[Keypoint],
+  gaussianPyramid: seq[seq[GrayImage]],
+  config: SIFTConfig,
+): seq[Keypoint] =
+  ## Assign one or more dominant orientations to every keypoint.
+  var cache = initGradientCache(gaussianPyramid)
+  assignOrientations(keypoints, gaussianPyramid, config, cache)

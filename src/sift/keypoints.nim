@@ -5,7 +5,7 @@
 ## 3. reject low-contrast responses
 ## 4. reject edge-like responses using the 2D Hessian curvature ratio
 
-import std/[math, options, algorithm]
+import std/[math, options, algorithm, typedthreads]
 import ./core
 import ./config
 import ./gaussian
@@ -17,78 +17,94 @@ const
 type
   LocalizedKeypoint* = tuple[x, y, scale, response: float64]
 
-proc findExtremaLocations*(dogOctave: seq[Image], scaleIdx: int): seq[tuple[y, x: int]] =
+proc findExtremaLocations*(dogOctave: seq[GrayImage], scaleIdx: int): seq[tuple[y, x: int]] =
   ## Candidate extrema: strictly larger (or smaller) than all 26 neighbours.
   ##
   ## The comparison strictness matches the reference implementation exactly:
   ## strict inequality against the scale above/below, non-strict against the
   ## current scale (which includes the centre).
   result = @[]
-  let current = dogOctave[scaleIdx]
-  let below = dogOctave[scaleIdx - 1]
-  let above = dogOctave[scaleIdx + 1]
+  let w = dogOctave[scaleIdx].w
+  let h = dogOctave[scaleIdx].h
+  let cur = cast[ptr UncheckedArray[float64]](
+      unsafeAddr dogOctave[scaleIdx].data[0])
+  let prev = cast[ptr UncheckedArray[float64]](
+      unsafeAddr dogOctave[scaleIdx - 1].data[0])
+  let next = cast[ptr UncheckedArray[float64]](
+      unsafeAddr dogOctave[scaleIdx + 1].data[0])
 
-  for y in 1 ..< current.h - 1:
-    for x in 1 ..< current.w - 1:
-      let value = current[y, x]
+  template lo3(a, b, c: float64): float64 =
+    min(a, min(b, c))
+  template hi3(a, b, c: float64): float64 =
+    max(a, max(b, c))
 
-      var belowMax = -Inf
-      var belowMin = Inf
-      var currentMax = -Inf
-      var currentMin = Inf
-      var aboveMax = -Inf
-      var aboveMin = Inf
+  for y in 1 ..< h - 1:
+    let row = y * w
+    for x in 1 ..< w - 1:
+      let idx = row + x
+      let value = cur[idx]
 
-      for dy in -1 .. 1:
-        for dx in -1 .. 1:
-          let vb = below[y + dy, x + dx]
-          let vc = current[y + dy, x + dx]
-          let va = above[y + dy, x + dx]
-          if vb > belowMax: belowMax = vb
-          if vb < belowMin: belowMin = vb
-          if vc > currentMax: currentMax = vc
-          if vc < currentMin: currentMin = vc
-          if va > aboveMax: aboveMax = va
-          if va < aboveMin: aboveMin = va
+      let up = idx - w
+      let dn = idx + w
 
-      let isMax = value > belowMax and value > aboveMax and value >= currentMax
-      let isMin = value < belowMin and value < aboveMin and value <= currentMin
-      if isMax or isMin:
+      template planeMax(p: ptr UncheckedArray[float64]): float64 =
+        hi3(hi3(p[up - 1], p[up], p[up + 1]),
+            hi3(p[idx - 1], p[idx], p[idx + 1]),
+            hi3(p[dn - 1], p[dn], p[dn + 1]))
+      template planeMin(p: ptr UncheckedArray[float64]): float64 =
+        lo3(lo3(p[up - 1], p[up], p[up + 1]),
+            lo3(p[idx - 1], p[idx], p[idx + 1]),
+            lo3(p[dn - 1], p[dn], p[dn + 1]))
+
+      # The centre must already be a 3x3 extremum in its own scale plane;
+      # only those rare pixels need the neighbouring DoG planes checked.
+      var isExtremum = false
+      if value >= planeMax(cur):
+        if value > planeMax(prev) and value > planeMax(next):
+          isExtremum = true
+      if not isExtremum and value <= planeMin(cur):
+        if value < planeMin(prev) and value < planeMin(next):
+          isExtremum = true
+      if isExtremum:
         result.add (y, x)
 
 proc computeGradient*(
-  dogOctave: seq[Image],
+  dogOctave: seq[GrayImage],
   scaleIdx, y, x: int,
 ): Vec3 =
   ## Central differences `[dD/dx, dD/dy, dD/ds]`.
-  let current = dogOctave[scaleIdx]
-  let below = dogOctave[scaleIdx - 1]
-  let above = dogOctave[scaleIdx + 1]
+  let w = dogOctave[scaleIdx].w
+  let idx = y * w + x
+  let cur = dogOctave[scaleIdx].data
+  let prev = dogOctave[scaleIdx - 1].data
+  let next = dogOctave[scaleIdx + 1].data
 
-  result[0] = (current[y, x + 1] - current[y, x - 1]) / 2.0
-  result[1] = (current[y + 1, x] - current[y - 1, x]) / 2.0
-  result[2] = (above[y, x] - below[y, x]) / 2.0
+  result[0] = (cur[idx + 1] - cur[idx - 1]) / 2.0
+  result[1] = (cur[idx + w] - cur[idx - w]) / 2.0
+  result[2] = (next[idx] - prev[idx]) / 2.0
 
 proc computeHessian*(
-  dogOctave: seq[Image],
+  dogOctave: seq[GrayImage],
   scaleIdx, y, x: int,
 ): Mat3 =
   ## 3x3 Hessian with finite-difference second derivatives.
-  let current = dogOctave[scaleIdx]
-  let below = dogOctave[scaleIdx - 1]
-  let above = dogOctave[scaleIdx + 1]
-  let center = current[y, x]
+  let w = dogOctave[scaleIdx].w
+  let idx = y * w + x
+  let cur = dogOctave[scaleIdx].data
+  let prev = dogOctave[scaleIdx - 1].data
+  let next = dogOctave[scaleIdx + 1].data
+  let center = cur[idx]
 
-  let dxx = current[y, x + 1] + current[y, x - 1] - 2.0 * center
-  let dyy = current[y + 1, x] + current[y - 1, x] - 2.0 * center
-  let dss = above[y, x] + below[y, x] - 2.0 * center
+  let dxx = cur[idx + 1] + cur[idx - 1] - 2.0 * center
+  let dyy = cur[idx + w] + cur[idx - w] - 2.0 * center
+  let dss = next[idx] + prev[idx] - 2.0 * center
 
-  let dxy = (current[y + 1, x + 1] - current[y + 1, x - 1] -
-             current[y - 1, x + 1] + current[y - 1, x - 1]) / 4.0
-  let dxs = (above[y, x + 1] - above[y, x - 1] -
-             below[y, x + 1] + below[y, x - 1]) / 4.0
-  let dys = (above[y + 1, x] - above[y - 1, x] -
-             below[y + 1, x] + below[y - 1, x]) / 4.0
+  let dxy = (cur[idx + w + 1] - cur[idx + w - 1] -
+             cur[idx - w + 1] + cur[idx - w - 1]) / 4.0
+  let dxs = (next[idx + 1] - next[idx - 1] -
+             prev[idx + 1] + prev[idx - 1]) / 4.0
+  let dys = (next[idx + w] - next[idx - w] -
+             prev[idx + w] + prev[idx - w]) / 4.0
 
   result = [
     [dxx, dxy, dxs],
@@ -97,7 +113,7 @@ proc computeHessian*(
   ]
 
 proc checkEdgeResponse*(
-  dogOctave: seq[Image],
+  dogOctave: seq[GrayImage],
   scaleIdx, y, x: int,
   edgeThreshold: float64,
 ): bool =
@@ -105,13 +121,15 @@ proc checkEdgeResponse*(
   ##
   ## `trace² / det = (r + 1)² / r` for a curvature ratio `r`; the check avoids
   ## computing eigenvalues explicitly.
-  let current = dogOctave[scaleIdx]
-  let center = current[y, x]
+  let w = dogOctave[scaleIdx].w
+  let idx = y * w + x
+  let cur = dogOctave[scaleIdx].data
+  let center = cur[idx]
 
-  let dxx = current[y, x + 1] + current[y, x - 1] - 2.0 * center
-  let dyy = current[y + 1, x] + current[y - 1, x] - 2.0 * center
-  let dxy = (current[y + 1, x + 1] - current[y + 1, x - 1] -
-             current[y - 1, x + 1] + current[y - 1, x - 1]) / 4.0
+  let dxx = cur[idx + 1] + cur[idx - 1] - 2.0 * center
+  let dyy = cur[idx + w] + cur[idx - w] - 2.0 * center
+  let dxy = (cur[idx + w + 1] - cur[idx + w - 1] -
+             cur[idx - w + 1] + cur[idx - w - 1]) / 4.0
 
   let trace = dxx + dyy
   let det = dxx * dyy - dxy * dxy
@@ -123,7 +141,7 @@ proc checkEdgeResponse*(
   (trace * trace / det) < threshold
 
 proc localizeKeypoint*(
-  dogOctave: seq[Image],
+  dogOctave: seq[GrayImage],
   scaleIdx, y, x: int,
   contrastThreshold, edgeThreshold: float64,
 ): Option[LocalizedKeypoint] =
@@ -196,8 +214,8 @@ proc localizeKeypoint*(
   ))
 
 proc detectKeypointsInOctave*(
-  dogOctave: seq[Image],
-  gaussianOctave: seq[Image],
+  dogOctave: seq[GrayImage],
+  gaussianOctave: seq[GrayImage],
   octaveIdx: int,
   sigmas: seq[float64],
   config: SIFTConfig,
@@ -238,28 +256,75 @@ proc detectKeypointsInOctave*(
         response: refined.response,
       )
 
+type
+  DetectOctaveArg = object
+    dogPyramid: ptr seq[seq[GrayImage]]
+    gaussianPyramid: ptr seq[seq[GrayImage]]
+    sigmasPerOctave: ptr seq[seq[float64]]
+    config: SIFTConfig
+    contrastThreshold: float64
+    startOctave, endOctave: int
+    results: ptr UncheckedArray[seq[Keypoint]]
+
+proc detectOctaveWorker(arg: DetectOctaveArg) {.thread.} =
+  for octaveIdx in arg.startOctave ..< arg.endOctave:
+    arg.results[octaveIdx] = detectKeypointsInOctave(
+      arg.dogPyramid[][octaveIdx],
+      arg.gaussianPyramid[][octaveIdx],
+      octaveIdx,
+      arg.sigmasPerOctave[][octaveIdx],
+      arg.config,
+      arg.contrastThreshold,
+    )
+
 proc detectKeypoints*(
-  dogPyramid: seq[seq[Image]],
-  gaussianPyramid: seq[seq[Image]],
+  dogPyramid: seq[seq[GrayImage]],
+  gaussianPyramid: seq[seq[GrayImage]],
   sigmasPerOctave: seq[seq[float64]],
   config: SIFTConfig,
   imageStd: float64 = NaN,
+  threads = 1,
 ): seq[Keypoint] =
-  ## Detect keypoints across the whole DoG pyramid.
+  ## Detect keypoints across the whole DoG pyramid. With `threads > 1` the
+  ## octaves are processed in parallel while the result order is preserved.
   var contrastThreshold = config.contrastThreshold
   if config.adaptiveContrast and not imageStd.isNaN:
     contrastThreshold = config.computeAdaptiveContrastThreshold(imageStd)
 
   result = @[]
-  for octaveIdx in 0 ..< dogPyramid.len:
-    result.add detectKeypointsInOctave(
-      dogPyramid[octaveIdx],
-      gaussianPyramid[octaveIdx],
-      octaveIdx,
-      sigmasPerOctave[octaveIdx],
-      config,
-      contrastThreshold,
-    )
+  let octaveCount = dogPyramid.len
+  if threads <= 1 or octaveCount <= 1:
+    for octaveIdx in 0 ..< octaveCount:
+      result.add detectKeypointsInOctave(
+        dogPyramid[octaveIdx],
+        gaussianPyramid[octaveIdx],
+        octaveIdx,
+        sigmasPerOctave[octaveIdx],
+        config,
+        contrastThreshold,
+      )
+  else:
+    let workerCount = min(threads, octaveCount)
+    var results = newSeq[seq[Keypoint]](octaveCount)
+    let resultsPtr = cast[ptr UncheckedArray[seq[Keypoint]]](addr results[0])
+    let dogPtr = unsafeAddr dogPyramid
+    let gaussPtr = unsafeAddr gaussianPyramid
+    let sigmasPtr = unsafeAddr sigmasPerOctave
+    var workers = newSeq[Thread[DetectOctaveArg]](workerCount)
+    for w in 0 ..< workerCount:
+      createThread(workers[w], detectOctaveWorker, DetectOctaveArg(
+        dogPyramid: dogPtr,
+        gaussianPyramid: gaussPtr,
+        sigmasPerOctave: sigmasPtr,
+        config: config,
+        contrastThreshold: contrastThreshold,
+        startOctave: w * octaveCount div workerCount,
+        endOctave: (w + 1) * octaveCount div workerCount,
+        results: resultsPtr,
+      ))
+    joinThreads(workers)
+    for octaveIdx in 0 ..< octaveCount:
+      result.add results[octaveIdx]
 
   if config.maxKeypoints.isSome and result.len > config.maxKeypoints.get:
     result.sort(proc(a, b: Keypoint): int = cmp(b.response, a.response))

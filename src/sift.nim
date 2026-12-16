@@ -1,7 +1,9 @@
 ## SIFT — Scale-Invariant Feature Transform.
 ##
-## A dependency-free Nim port of
-## https://github.com/DataEdd/SIFT (pure NumPy/SciPy implementation).
+## A Nim port of https://github.com/DataEdd/SIFT (pure NumPy/SciPy
+## implementation).  The numerical pipeline is dependency-free and works on
+## `GrayImage` (float64) or raw pixel buffers; image decoding and encoding are
+## left to the caller.
 ##
 ## Quick start:
 ##
@@ -12,9 +14,9 @@
 ## let (keypoints, descriptors) = detector.detectAndCompute(image)
 ## ```
 ##
-## `image` is a `sift.Image` (float64 grayscale, indexed `image[y, x]`).
-## Use `loadImage` for PGM/PPM files, `toGrayscale` for interleaved RGB
-## buffers, and `preprocess` to normalize pixel values.
+## `image` is a `sift.GrayImage` (float64 grayscale, indexed `image[y, x]`).
+## `toGrayscale` converts interleaved RGB buffers and `preprocess` normalizes
+## pixel values.
 
 import sift/[
   core,
@@ -29,7 +31,6 @@ import sift/[
   matching,
   sift,
   template_library,
-  io,
 ]
 
 export
@@ -44,5 +45,4 @@ export
   descriptors,
   matching,
   sift,
-  template_library,
-  io
+  template_library

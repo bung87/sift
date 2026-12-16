@@ -4,8 +4,8 @@ import std/[unittest, options, os, tables]
 import sift
 import ./testutils
 
-proc sceneWithBlob(): Image =
-  var scene = initImage(128, 128)
+proc sceneWithBlob(): GrayImage =
+  var scene = initGrayImage(128, 128)
   let blob = templateImage(64, "blob")
   for y in 0 ..< 64:
     for x in 0 ..< 64:

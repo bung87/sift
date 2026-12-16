@@ -15,11 +15,11 @@ import ./preprocessing
 
 export filtering
 
-proc gaussianBlur*(image: Image, sigma: float64): Image =
+proc gaussianBlur*(image: GrayImage, sigma: float64, threaded = false): GrayImage =
   ## Gaussian blur used throughout the scale space.
   if sigma < 0.01:
     return image.clone()
-  gaussianFilter(image, sigma)
+  gaussianFilter(image, sigma, threaded)
 
 proc computeSigmaDiff*(targetSigma, currentSigma: float64): float64 =
   ## `sqrt(target² - current²)`, or zero when no extra blur is needed.
@@ -40,10 +40,11 @@ proc computeScaleSigmas*(sigmaInitial: float64, scalesPerOctave: int): seq[float
     result[i] = sigmaInitial * pow(k, float64(i))
 
 proc buildGaussianOctave*(
-  image: Image,
+  image: GrayImage,
   sigmas: openArray[float64],
   sigmaBase: float64,
-): seq[Image] =
+  threaded = false,
+): seq[GrayImage] =
   ## Build one octave by blurring the previous level incrementally.
   result = @[image]
   var currentSigma = sigmaBase
@@ -52,15 +53,16 @@ proc buildGaussianOctave*(
     let targetSigma = sigmas[i]
     let sigmaDiff = computeSigmaDiff(targetSigma, currentSigma)
     if sigmaDiff > 0.0:
-      result.add gaussianBlur(result[^1], sigmaDiff)
+      result.add gaussianBlur(result[^1], sigmaDiff, threaded)
     else:
       result.add result[^1].clone()
     currentSigma = targetSigma
 
 proc buildGaussianPyramid*(
-  image: Image,
+  image: GrayImage,
   config: SIFTConfig,
-): tuple[pyramid: seq[seq[Image]], sigmasPerOctave: seq[seq[float64]]] =
+  threaded = false,
+): tuple[pyramid: seq[seq[GrayImage]], sigmasPerOctave: seq[seq[float64]]] =
   ## Build the complete Gaussian pyramid.
   ##
   ## Octave 0 may be at double resolution (`upscaleFirstOctave`), in which
@@ -70,10 +72,10 @@ proc buildGaussianPyramid*(
   let numOctaves = config.computeNumOctaves(image.h, image.w)
   let scaleSigmas = computeScaleSigmas(config.sigmaInitial, config.scalesPerOctave)
 
-  var pyramid: seq[seq[Image]] = @[]
+  var pyramid: seq[seq[GrayImage]] = @[]
   var sigmasPerOctave: seq[seq[float64]] = @[]
 
-  var baseImage: Image
+  var baseImage: GrayImage
   var assumedSigma: float64
   if config.upscaleFirstOctave:
     baseImage = upscaleImage(image, factor = 2)
@@ -85,10 +87,10 @@ proc buildGaussianPyramid*(
   # Initial blur to reach sigmaInitial.
   let initialDiff = computeSigmaDiff(config.sigmaInitial, assumedSigma)
   if initialDiff > 0.0:
-    baseImage = gaussianBlur(baseImage, initialDiff)
+    baseImage = gaussianBlur(baseImage, initialDiff, threaded)
 
   for octaveIdx in 0 ..< numOctaves:
-    var octaveBase: Image
+    var octaveBase: GrayImage
     if octaveIdx == 0:
       octaveBase = baseImage
     else:
@@ -96,7 +98,7 @@ proc buildGaussianPyramid*(
       octaveBase = downscaleImage(prevOctave[^3], factor = 2)
 
     let octaveImages = buildGaussianOctave(
-      octaveBase, scaleSigmas, sigmaBase = config.sigmaInitial)
+      octaveBase, scaleSigmas, sigmaBase = config.sigmaInitial, threaded = threaded)
     pyramid.add octaveImages
     sigmasPerOctave.add scaleSigmas
 
