@@ -17,7 +17,7 @@ const
 type
   LocalizedKeypoint* = tuple[x, y, scale, response: float64]
 
-proc findExtremaLocations*(dogOctave: seq[Image], scaleIdx: int): seq[tuple[y, x: int]] =
+proc findExtremaLocations*(dogOctave: seq[GrayImage], scaleIdx: int): seq[tuple[y, x: int]] =
   ## Candidate extrema: strictly larger (or smaller) than all 26 neighbours.
   ##
   ## The comparison strictness matches the reference implementation exactly:
@@ -57,7 +57,7 @@ proc findExtremaLocations*(dogOctave: seq[Image], scaleIdx: int): seq[tuple[y, x
         result.add (y, x)
 
 proc computeGradient*(
-  dogOctave: seq[Image],
+  dogOctave: seq[GrayImage],
   scaleIdx, y, x: int,
 ): Vec3 =
   ## Central differences `[dD/dx, dD/dy, dD/ds]`.
@@ -70,7 +70,7 @@ proc computeGradient*(
   result[2] = (above[y, x] - below[y, x]) / 2.0
 
 proc computeHessian*(
-  dogOctave: seq[Image],
+  dogOctave: seq[GrayImage],
   scaleIdx, y, x: int,
 ): Mat3 =
   ## 3x3 Hessian with finite-difference second derivatives.
@@ -97,7 +97,7 @@ proc computeHessian*(
   ]
 
 proc checkEdgeResponse*(
-  dogOctave: seq[Image],
+  dogOctave: seq[GrayImage],
   scaleIdx, y, x: int,
   edgeThreshold: float64,
 ): bool =
@@ -123,7 +123,7 @@ proc checkEdgeResponse*(
   (trace * trace / det) < threshold
 
 proc localizeKeypoint*(
-  dogOctave: seq[Image],
+  dogOctave: seq[GrayImage],
   scaleIdx, y, x: int,
   contrastThreshold, edgeThreshold: float64,
 ): Option[LocalizedKeypoint] =
@@ -196,8 +196,8 @@ proc localizeKeypoint*(
   ))
 
 proc detectKeypointsInOctave*(
-  dogOctave: seq[Image],
-  gaussianOctave: seq[Image],
+  dogOctave: seq[GrayImage],
+  gaussianOctave: seq[GrayImage],
   octaveIdx: int,
   sigmas: seq[float64],
   config: SIFTConfig,
@@ -239,8 +239,8 @@ proc detectKeypointsInOctave*(
       )
 
 proc detectKeypoints*(
-  dogPyramid: seq[seq[Image]],
-  gaussianPyramid: seq[seq[Image]],
+  dogPyramid: seq[seq[GrayImage]],
+  gaussianPyramid: seq[seq[GrayImage]],
   sigmasPerOctave: seq[seq[float64]],
   config: SIFTConfig,
   imageStd: float64 = NaN,

@@ -3,9 +3,9 @@
 import std/[math, random, unittest]
 import sift
 
-proc blobImage*(size = 128): Image =
+proc blobImage*(size = 128): GrayImage =
   ## Three Gaussian blobs; the same fixture used by the Python tests.
-  result = initImage(size, size)
+  result = initGrayImage(size, size)
   let blobs = [(32.0, 32.0, 10.0), (96.0, 32.0, 8.0), (64.0, 96.0, 12.0)]
   for y in 0 ..< size:
     for x in 0 ..< size:
@@ -21,9 +21,9 @@ proc blobImage*(size = 128): Image =
   for i in 0 ..< result.data.len:
     result.data[i] = (result.data[i] - lo) / range
 
-proc templateImage*(size = 64, pattern = "blob"): Image =
+proc templateImage*(size = 64, pattern = "blob"): GrayImage =
   ## Blob or ring template used by the template-library tests.
-  result = initImage(size, size)
+  result = initGrayImage(size, size)
   let center = float64(size div 2)
   for y in 0 ..< size:
     for x in 0 ..< size:
@@ -41,17 +41,17 @@ proc templateImage*(size = 64, pattern = "blob"): Image =
       else:
         result[y, x] = 0.0
 
-proc randomImage*(size: int, seed = 42): Image =
+proc randomImage*(size: int, seed = 42): GrayImage =
   ## Deterministic pseudo-random image in [0, 1).
   var rng = initRand(seed)
-  result = initImage(size, size)
+  result = initGrayImage(size, size)
   for i in 0 ..< result.data.len:
     result.data[i] = rng.rand(1.0)
 
 proc approx*(a, b: float64, tolerance = 1e-9): bool =
   abs(a - b) <= tolerance * (1.0 + abs(b))
 
-proc checkImageClose*(actual, expected: Image, tolerance = 1e-9) =
+proc checkImageClose*(actual, expected: GrayImage, tolerance = 1e-9) =
   check actual.h == expected.h
   check actual.w == expected.w
   var maxDiff = 0.0
@@ -61,7 +61,7 @@ proc checkImageClose*(actual, expected: Image, tolerance = 1e-9) =
     checkpoint "max pixel difference: " & $maxDiff
     check false
 
-proc rgbFromGray*(gray: Image): seq[float64] =
+proc rgbFromGray*(gray: GrayImage): seq[float64] =
   ## Interleaved RGB copy of a grayscale image.
   result = newSeq[float64](gray.w * gray.h * 3)
   for i in 0 ..< gray.data.len:

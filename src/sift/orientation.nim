@@ -10,15 +10,15 @@ import ./core
 import ./config
 
 type
-  Gradients* = tuple[magnitude, orientation: Image]
+  Gradients* = tuple[magnitude, orientation: GrayImage]
 
-proc computeGradients*(image: Image): Gradients =
+proc computeGradients*(image: GrayImage): Gradients =
   ## Central-difference gradients.
   ##
   ## `dx = I(x+1, y) - I(x-1, y)`, `dy = I(x, y+1) - I(x, y-1)` (halved), with
   ## zero borders.  Orientation is wrapped to [0, 2π).
-  result.magnitude = initImage(image.h, image.w)
-  result.orientation = initImage(image.h, image.w)
+  result.magnitude = initGrayImage(image.h, image.w)
+  result.orientation = initGrayImage(image.h, image.w)
 
   for y in 0 ..< image.h:
     for x in 0 ..< image.w:
@@ -37,7 +37,7 @@ proc gaussianWeight*(distance, sigma: float64): float64 =
   exp(-(distance * distance) / (2.0 * sigma * sigma))
 
 proc buildOrientationHistogram*(
-  magnitude, orientation: Image,
+  magnitude, orientation: GrayImage,
   centerX, centerY, scale: float64,
   numBins = 36,
 ): seq[float64] =
@@ -123,7 +123,7 @@ proc findOrientationPeaks*(
 
 proc assignOrientations*(
   keypoints: seq[Keypoint],
-  gaussianPyramid: seq[seq[Image]],
+  gaussianPyramid: seq[seq[GrayImage]],
   config: SIFTConfig,
 ): seq[Keypoint] =
   ## Assign one or more dominant orientations to every keypoint.

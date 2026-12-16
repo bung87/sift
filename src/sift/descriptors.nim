@@ -19,7 +19,7 @@ proc rotatePoint*(x, y, angle: float64): tuple[x, y: float64] =
 
 proc computeDescriptor*(
   keypoint: Keypoint,
-  gaussianImage, magnitude, orientation: Image,
+  gaussianImage, magnitude, orientation: GrayImage,
   config: SIFTConfig,
 ): seq[float64] =
   ## Compute the descriptor for one keypoint (in octave coordinates).
@@ -121,7 +121,7 @@ proc computeDescriptor*(
 
 proc computeDescriptors*(
   keypoints: seq[Keypoint],
-  gaussianPyramid: seq[seq[Image]],
+  gaussianPyramid: seq[seq[GrayImage]],
   config: SIFTConfig,
 ): seq[seq[float64]] =
   ## Compute descriptors for all keypoints.

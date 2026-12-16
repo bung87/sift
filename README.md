@@ -47,14 +47,16 @@ for kp in keypoints:
   echo kp.x, " ", kp.y, " scale=", kp.scale, " angle=", kp.orientation
 
 # 3. Match two images
-let (kps1, kps2, matches) = detector.matchImages(image, loadImage("template.pgm"))
+let (kps1, kps2, matches) = detector.matchImages(image, loadImage("template.png"))
 let (points1, points2) = detector.getMatchedPoints(kps1, kps2, matches)
 ```
 
-`Image` is a flat `seq[float64]` with `h`/`w` and `image[y, x]` indexing. Values
-are expected in `[0, 1]` unless `normalizeInput = false`. Raw pixel buffers are
-accepted directly, so a decoder is not needed when the pixels come from a game
-engine, a camera SDK or a GUI toolkit:
+`loadImage` returns pixie's `Image` (8-bit RGBA, indexed `image[x, y]`), so a
+bitmap can go straight into other pixie code. The numerical pipeline works on
+`GrayImage`, a flat `seq[float64]` with `h`/`w` and `image[y, x]` indexing, in
+`[0, 1]` unless `normalizeInput = false`; `toGrayImage` and `toPixie` convert
+between the two. Raw pixel buffers are accepted directly, so a decoder is not
+needed when the pixels come from a game engine, a camera SDK or a GUI toolkit:
 
 ```nim
 # Interleaved RGB, RGBA, grayscale — float64 or uint8
@@ -80,7 +82,7 @@ Each stage can be used on its own. For example, to inspect the scale space:
 ```nim
 import sift
 
-let image = preprocess(loadImage("scene.pgm"))
+let image = toGrayImage(loadImage("scene.pgm"))
 let (pyramid, sigmas) = buildGaussianPyramid(image, newSIFTConfig())
 let dog = buildDogPyramid(pyramid)
 
@@ -154,29 +156,35 @@ formats listed below, optionally recursive.
 
 ## Image I/O
 
-`sift/io` wraps pixie and adds the netpbm family plus keypoint rendering:
+`sift/io` returns and accepts pixie's `Image` directly:
 
-- `loadImage(path)` — PNG, JPEG, BMP, GIF, QOI and netpbm (PGM `P2`/`P5`,
-  PPM `P3`/`P6`, ASCII/binary, 8- and 16-bit). The format is sniffed from the
-  content, not the extension, and the result is normalized grayscale
-  (Rec. 709 weights).
+- `loadImage(path)` — PNG, JPEG, BMP, GIF, QOI, SVG and netpbm. The format is
+  sniffed from the content, not the extension. PPM keeps its color (decoded by
+  pixie); PGM `P2`/`P5` (including 16-bit) goes through the built-in codec and
+  comes back as a grayscale bitmap.
+- `decodeImageBytes(data)` — the same, from memory (no temporary file).
 - `saveImage(image, path)` — picks the encoder from the extension: `.png`,
   `.bmp`, `.qoi`, `.ppm` through pixie; `.pgm`/`.pnm` through the built-in
   writer. pixie can decode but not encode JPEG/GIF, so those extensions raise
-  `IOError`.
+  `IOError`. Works for both pixie bitmaps and `GrayImage`.
+- `toGrayImage(bitmap)` / `toPixie(grayImage)` — bridge to the numeric
+  `GrayImage` used by the pipeline. `toGrayImage` uses the Rec. 709 weights and
+  ignores alpha, matching Pillow's `convert("L")`.
 - `drawKeypoints(image, keypoints)` and `saveKeypointsImage(image, keypoints,
-  path)` — circles plus orientation ticks for visualization.
-- `toPixie` / `fromPixie` — convert between `sift.Image` and pixie bitmaps
-  when you need drawing or painting.
-- `decodeImageBytes(data)` — same decoding, from memory.
+  path)` — circles plus orientation ticks; accepts either type.
 
-`sift/pnm` is the dependency-free netpbm codec behind PGM output and netpbm
-input, so grayscale pipelines do not depend on pixie's decoders. Other formats
-can still be decoded by the caller and passed as pixel buffers.
+`sift/pnm` is the dependency-free netpbm codec: `parsePnm` / `loadPnm` return a
+`GrayImage` (exact 16-bit values), `savePgm` writes `P5`. Grayscale pipelines
+therefore work without pixie's decoders, and PGM input never loses precision
+on the way in.
+
+Why two types: pixie's bitmap is 8-bit premultiplied RGBA. Storing the scale
+space or DoG responses in it would quantize them to ~20 levels and destroy
+sub-pixel localization; the pyramid stays in `float64`.
 
 ## Testing
 
-179 unit tests plus a numerical parity suite:
+192 unit tests plus a numerical parity suite:
 
 ```sh
 nimble test
@@ -222,7 +230,7 @@ its quirks:
 
 ```
 src/sift.nim               umbrella module
-src/sift/core.nim          Image type and small numeric helpers
+src/sift/core.nim          GrayImage type and small numeric helpers
 src/sift/config.nim        SIFTConfig, Keypoint, Match, presets
 src/sift/filtering.nim     SciPy-compatible Gaussian filtering
 src/sift/preprocessing.nim grayscale, normalization, denoise, scaling
@@ -234,8 +242,8 @@ src/sift/descriptors.nim   128-D descriptors
 src/sift/matching.nim      distances, k-NN, ratio test, cross-check
 src/sift/sift.nim          high-level SIFT object
 src/sift/template_library.nim multi-template database
-src/sift/pnm.nim           dependency-free PGM/PPM codec
-src/sift/io.nim            pixie-backed image I/O and keypoint rendering
+src/sift/pnm.nim           dependency-free netpbm codec
+src/sift/io.nim            pixie Image I/O, conversions and keypoint rendering
 examples/basic_detection.nim
 tests/                     unit tests and parity fixtures
 tools/reference.py         regenerates the parity fixture

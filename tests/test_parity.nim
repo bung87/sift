@@ -9,8 +9,8 @@ import sift
 
 const ReferencePath = currentSourcePath().parentDir / "data" / "reference.json"
 
-proc blobImage(size = 128): Image =
-  result = initImage(size, size)
+proc blobImage(size = 128): GrayImage =
+  result = initGrayImage(size, size)
   let blobs = [(32.0, 32.0, 10.0), (96.0, 32.0, 8.0), (64.0, 96.0, 12.0)]
   for y in 0 ..< size:
     for x in 0 ..< size:
@@ -159,7 +159,7 @@ suite "parity with the Python reference":
     checkClose(flat, reference["descriptors"]["first3"], "first3", 1e-6)
 
   test "matching against a deterministic perturbed image":
-    var perturbed = initImage(image.h, image.w)
+    var perturbed = initGrayImage(image.h, image.w)
     for y in 0 ..< image.h:
       for x in 0 ..< image.w:
         let perturbation = 0.05 * sin(float64(x) * 0.7) * cos(float64(y) * 0.5)

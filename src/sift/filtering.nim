@@ -50,7 +50,7 @@ proc gaussianKernel1d*(sigma: float64, size: int = 0): seq[float64] =
   for i in 0 ..< n:
     result[i] /= total
 
-proc gaussianFilter*(image: Image, sigma: float64): Image =
+proc gaussianFilter*(image: GrayImage, sigma: float64): GrayImage =
   ## Gaussian blur with separable 1D convolutions and reflect boundaries.
   ##
   ## `O(H * W * K)` instead of `O(H * W * K^2)` for a full 2D convolution.
@@ -72,7 +72,7 @@ proc gaussianFilter*(image: Image, sigma: float64): Image =
   for i in 0 ..< kernelLen:
     kernel[i] /= total
 
-  var tmp = initImage(image.h, image.w)
+  var tmp = initGrayImage(image.h, image.w)
   for y in 0 ..< image.h:
     for x in 0 ..< image.w:
       var acc = 0.0
@@ -80,7 +80,7 @@ proc gaussianFilter*(image: Image, sigma: float64): Image =
         acc += kernel[k + radius] * image[y, reflectIndex(x + k, image.w)]
       tmp[y, x] = acc
 
-  result = initImage(image.h, image.w)
+  result = initGrayImage(image.h, image.w)
   for y in 0 ..< image.h:
     for x in 0 ..< image.w:
       var acc = 0.0

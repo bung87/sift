@@ -74,7 +74,7 @@ proc contains*(library: TemplateLibrary, name: string): bool =
 
 proc addTemplate*(
   library: TemplateLibrary,
-  image: Image,
+  image: GrayImage,
   name: string,
   metadata = initTable[string, string](),
 ): int =
@@ -122,7 +122,7 @@ proc clear*(library: TemplateLibrary) =
 
 proc findMatches*(
   library: TemplateLibrary,
-  queryImage: Image,
+  queryImage: GrayImage,
   minMatches = 10,
   ratioThreshold = 0.75,
   keypointRatio = none(float64),
@@ -185,7 +185,7 @@ proc findMatches*(
 
 proc findBestMatch*(
   library: TemplateLibrary,
-  queryImage: Image,
+  queryImage: GrayImage,
   minMatches = 10,
   ratioThreshold = 0.75,
   keypointRatio = none(float64),
@@ -194,6 +194,37 @@ proc findBestMatch*(
   let matches = library.findMatches(
     queryImage, minMatches, ratioThreshold, keypointRatio)
   if matches.len == 0: none(TemplateMatch) else: some(matches[0])
+
+proc addTemplate*(
+  library: TemplateLibrary,
+  image: Image,
+  name: string,
+  metadata = initTable[string, string](),
+): int =
+  ## Add a pixie bitmap as a template; see the `GrayImage` overload.
+  library.addTemplate(image.toGrayImage, name, metadata)
+
+proc findMatches*(
+  library: TemplateLibrary,
+  queryImage: Image,
+  minMatches = 10,
+  ratioThreshold = 0.75,
+  keypointRatio = none(float64),
+): seq[TemplateMatch] =
+  ## Match a pixie bitmap against every template.
+  library.findMatches(
+    queryImage.toGrayImage, minMatches, ratioThreshold, keypointRatio)
+
+proc findBestMatch*(
+  library: TemplateLibrary,
+  queryImage: Image,
+  minMatches = 10,
+  ratioThreshold = 0.75,
+  keypointRatio = none(float64),
+): Option[TemplateMatch] =
+  ## Best template match for a pixie bitmap, or `none`.
+  library.findBestMatch(
+    queryImage.toGrayImage, minMatches, ratioThreshold, keypointRatio)
 
 proc tryAddTemplate(
   library: TemplateLibrary,

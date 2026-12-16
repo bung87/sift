@@ -18,29 +18,29 @@ type
     numOctaves*: int
     octaves*: seq[DogOctaveStats]
 
-proc buildDogOctave*(gaussianOctave: seq[Image]): seq[Image] =
+proc buildDogOctave*(gaussianOctave: seq[GrayImage]): seq[GrayImage] =
   ## `n` Gaussian images produce `n - 1` DoG images.
   result = @[]
   for i in 0 ..< gaussianOctave.len - 1:
-    var dog = initImage(gaussianOctave[i].h, gaussianOctave[i].w)
+    var dog = initGrayImage(gaussianOctave[i].h, gaussianOctave[i].w)
     for p in 0 ..< dog.data.len:
       dog.data[p] = gaussianOctave[i + 1].data[p] - gaussianOctave[i].data[p]
     result.add dog
 
-proc buildDogPyramid*(gaussianPyramid: seq[seq[Image]]): seq[seq[Image]] =
+proc buildDogPyramid*(gaussianPyramid: seq[seq[GrayImage]]): seq[seq[GrayImage]] =
   ## Build the DoG pyramid from the Gaussian pyramid.
   result = @[]
   for octave in gaussianPyramid:
     result.add buildDogOctave(octave)
 
 proc getDogValue*(
-  dogPyramid: seq[seq[Image]],
+  dogPyramid: seq[seq[GrayImage]],
   octaveIdx, scaleIdx, y, x: int,
 ): float64 =
   dogPyramid[octaveIdx][scaleIdx][y, x]
 
 proc getDogNeighborhood*(
-  dogPyramid: seq[seq[Image]],
+  dogPyramid: seq[seq[GrayImage]],
   octaveIdx, scaleIdx, y, x: int,
   includeCenter = true,
 ): seq[float64] =
@@ -55,7 +55,7 @@ proc getDogNeighborhood*(
           continue
         result.add octave[s][y + dy, x + dx]
 
-proc computeDogStats*(dogPyramid: seq[seq[Image]]): DogStats =
+proc computeDogStats*(dogPyramid: seq[seq[GrayImage]]): DogStats =
   ## Statistics for debugging/analysis.
   result.numOctaves = dogPyramid.len
   result.octaves = @[]

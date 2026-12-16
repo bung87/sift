@@ -13,7 +13,7 @@
 ## let (keypoints, descriptors) = detector.detectAndCompute(image)
 ## ```
 ##
-## `image` is a `sift.Image` (float64 grayscale, indexed `image[y, x]`).
+## `image` is a `sift.GrayImage` (float64 grayscale, indexed `image[y, x]`).
 ## Use `loadImage` for image files (netpbm/PNG/JPEG/BMP/GIF/QOI),
 ## `toGrayscale` for interleaved RGB buffers, and `preprocess` to normalize
 ## pixel values.

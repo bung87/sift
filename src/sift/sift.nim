@@ -13,6 +13,7 @@ import ./keypoints
 import ./orientation
 import ./descriptors
 import ./matching
+import ./io
 
 type
   SIFT* = ref object
@@ -21,8 +22,8 @@ type
     ## `detect` followed by `compute` on the same image reuses the scale-space
     ## pyramid; `detectAndCompute` always starts fresh.
     config*: SIFTConfig
-    gaussianPyramidCache: seq[seq[Image]]
-    preprocessedCache: Image
+    gaussianPyramidCache: seq[seq[GrayImage]]
+    preprocessedCache: GrayImage
     hasPyramidCache: bool
 
 proc initSIFT*(config = newSIFTConfig()): SIFT =
@@ -34,7 +35,7 @@ proc withConfig*(sift: SIFT, config: SIFTConfig): SIFT =
   ## New detector with a different configuration.
   initSIFT(config)
 
-proc detect*(sift: SIFT, image: Image): seq[Keypoint] =
+proc detect*(sift: SIFT, image: GrayImage): seq[Keypoint] =
   ## Detect keypoints and assign orientations.
   let preprocessed = preprocess(
     image, sift.config.normalizeInput, sift.config.denoiseSigma)
@@ -70,7 +71,7 @@ proc detect*(
 
 proc compute*(
   sift: SIFT,
-  image: Image,
+  image: GrayImage,
   keypoints: seq[Keypoint],
 ): DescriptorSet =
   ## Descriptors for the given keypoints.
@@ -80,7 +81,7 @@ proc compute*(
   if keypoints.len == 0:
     return @[]
 
-  var gaussianPyramid: seq[seq[Image]]
+  var gaussianPyramid: seq[seq[GrayImage]]
   if sift.hasPyramidCache:
     gaussianPyramid = sift.gaussianPyramidCache
   else:
@@ -92,7 +93,7 @@ proc compute*(
 
 proc detectAndCompute*(
   sift: SIFT,
-  image: Image,
+  image: GrayImage,
 ): tuple[keypoints: seq[Keypoint], descriptors: DescriptorSet] =
   ## Full pipeline in one call.
   let preprocessed = preprocess(
@@ -139,7 +140,7 @@ proc match*(
 
 proc matchImages*(
   sift: SIFT,
-  image1, image2: Image,
+  image1, image2: GrayImage,
   ratioThreshold = 0.75,
   crossCheck = false,
 ): tuple[keypoints1: seq[Keypoint], keypoints2: seq[Keypoint], matches: seq[Match]] =
@@ -166,3 +167,36 @@ proc `$`*(sift: SIFT): string =
   ## Short description, like `SIFT.__repr__`.
   "SIFT(sigmaInitial=" & $sift.config.sigmaInitial &
     ", scalesPerOctave=" & $sift.config.scalesPerOctave & ")"
+
+# --- pixie.Image convenience overloads ---------------------------------------
+#
+# The numerical pipeline runs on `GrayImage` (float64); these overloads let
+# callers hand a decoded bitmap straight to the detector.
+
+proc detect*(sift: SIFT, image: Image): seq[Keypoint] =
+  ## Detect keypoints on a pixie bitmap.
+  sift.detect(image.toGrayImage)
+
+proc compute*(
+  sift: SIFT,
+  image: Image,
+  keypoints: seq[Keypoint],
+): DescriptorSet =
+  ## Descriptors for `keypoints` on a pixie bitmap.
+  sift.compute(image.toGrayImage, keypoints)
+
+proc detectAndCompute*(
+  sift: SIFT,
+  image: Image,
+): tuple[keypoints: seq[Keypoint], descriptors: DescriptorSet] =
+  ## Full pipeline on a pixie bitmap.
+  sift.detectAndCompute(image.toGrayImage)
+
+proc matchImages*(
+  sift: SIFT,
+  image1, image2: Image,
+  ratioThreshold = 0.75,
+  crossCheck = false,
+): tuple[keypoints1: seq[Keypoint], keypoints2: seq[Keypoint], matches: seq[Match]] =
+  ## Detect, describe and match two pixie bitmaps.
+  sift.matchImages(image1.toGrayImage, image2.toGrayImage, ratioThreshold, crossCheck)

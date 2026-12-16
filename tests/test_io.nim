@@ -1,162 +1,176 @@
-## Tests for the PNM (PGM/PPM) reader and writer.
+## Tests for the public image I/O API: pixie `Image` in, pixie `Image` out.
 
-import std/[unittest, os, strutils, math]
+import std/[unittest, os, strutils, math, options]
+import pixie
 import sift
 import ./testutils
 
 proc tempPath(name: string): string =
   getTempDir() / ("nim_sift_io_" & name)
 
-suite "PGM writing and reading":
-  test "binary P5 round trip":
-    var image = initImage(4, 5)
-    for y in 0 ..< 4:
-      for x in 0 ..< 5:
-        image[y, x] = float64(y * 5 + x) / 19.0
+suite "loading images":
+  test "PNG round trip keeps 8-bit values":
+    var image = initGrayImage(6, 7)
+    for y in 0 ..< 6:
+      for x in 0 ..< 7:
+        image[y, x] = float64(y * 7 + x) / 41.0
 
-    let path = tempPath("roundtrip.pgm")
+    let path = tempPath("roundtrip.png")
     image.saveImage(path)
     let loaded = loadImage(path)
-
-    check loaded.h == 4
-    check loaded.w == 5
-    for y in 0 ..< 4:
-      for x in 0 ..< 5:
-        check abs(loaded[y, x] - image[y, x]) <= 1.0 / 255.0
     removeFile(path)
 
-  test "saved header is P5 with the right dimensions":
-    let image = initImage(3, 7)
-    let path = tempPath("header.pgm")
-    image.saveImage(path)
-    let header = readFile(path)[0 ..< 12]
-    check header.startsWith("P5\n7 3\n255\n")
+    check loaded.height == 6
+    check loaded.width == 7
+    for y in 0 ..< 6:
+      for x in 0 ..< 7:
+        let expected = int(round(image[y, x] * 255.0))
+        check abs(int(loaded[x, y].r) - expected) <= 1
+
+  test "PGM is decoded through the built-in codec":
+    let path = tempPath("p5.pgm")
+    writeFile(path, "P5\n2 1\n255\n" & "\x00\xFF")
+    let loaded = loadImage(path)
     removeFile(path)
 
-  test "ASCII P2 with comments and an arbitrary max value":
-    let path = tempPath("ascii.pgm")
-    writeFile(path, "P2\n# a comment\n3 2\n# another\n15\n" &
-                    "0 5 10\n15 10 5\n")
-    let image = loadImage(path)
-    check image.h == 2
-    check image.w == 3
-    check image[0, 0] == 0.0
-    check image[0, 1] == 5.0 / 15.0
-    check image[0, 2] == 10.0 / 15.0
-    check image[1, 0] == 1.0
-    check image[1, 2] == 5.0 / 15.0
-    removeFile(path)
+    check loaded.width == 2
+    check loaded.height == 1
+    check loaded[0, 0].r == 0
+    check loaded[1, 0].r == 255
 
-  test "binary P5 with a comment in the header":
-    let path = tempPath("commented.pgm")
-    var data = "P5\n# generated\n2 2\n255\n"
-    for value in [0'u8, 51, 102, 255]:
-      data.add char(value)
-    writeFile(path, data)
-    let image = loadImage(path)
-    check image.h == 2
-    check image.w == 2
-    check image[0, 0] == 0.0
-    check image[0, 1] == 51.0 / 255.0
-    check image[1, 0] == 102.0 / 255.0
-    check image[1, 1] == 1.0
-    removeFile(path)
-
-  test "16-bit P5 uses big-endian samples":
-    let path = tempPath("16bit.pgm")
-    var data = "P5\n2 1\n65535\n"
-    for value in [0x0000'u16, 0x8000'u16]:
-      data.add char(value shr 8)
-      data.add char(value and 0xFF)
-    writeFile(path, data)
-    let image = loadImage(path)
-    check image[0, 0] == 0.0
-    check approx(image[0, 1], 32768.0 / 65535.0, 1e-12)
-    removeFile(path)
-
-  test "CRLF header separator":
-    let path = tempPath("crlf.pgm")
-    var data = "P5\r\n2 1\r\n255\r\n"
-    data.add char(10)
-    data.add char(20)
-    writeFile(path, data)
-    let image = loadImage(path)
-    check approx(image[0, 0], 10.0 / 255.0, 1e-12)
-    check approx(image[0, 1], 20.0 / 255.0, 1e-12)
-    removeFile(path)
-
-suite "PPM (color) reading":
-  test "ASCII P3 converts to luminosity grayscale":
-    let path = tempPath("ascii.ppm")
-    writeFile(path, "P3\n2 1\n255\n255 0 0  0 255 0\n")
-    let image = loadImage(path)
-    check image.w == 2
-    check approx(image[0, 0], redWeight, 1e-12)
-    check approx(image[0, 1], greenWeight, 1e-12)
-    removeFile(path)
-
-  test "binary P6 converts to luminosity grayscale":
-    let path = tempPath("binary.ppm")
+  test "PPM color is decoded by pixie":
+    let path = tempPath("p6.ppm")
     var data = "P6\n2 1\n255\n"
     for value in [255'u8, 0, 0, 0, 0, 255]:
       data.add char(value)
     writeFile(path, data)
-    let image = loadImage(path)
-    check approx(image[0, 0], redWeight, 1e-12)
-    check approx(image[0, 1], blueWeight, 1e-12)
+    let loaded = loadImage(path)
     removeFile(path)
 
-  test "16-bit P6":
-    let path = tempPath("16bit.ppm")
-    var data = "P6\n1 1\n65535\n"
-    for value in [0xFFFF'u16, 0'u16, 0'u16]:
-      data.add char(value shr 8)
-      data.add char(value and 0xFF)
-    writeFile(path, data)
-    let image = loadImage(path)
-    check approx(image[0, 0], redWeight, 1e-12)
+    check loaded[0, 0].r == 255
+    check loaded[1, 0].b == 255
+
+  test "content is sniffed, the extension is ignored":
+    let path = tempPath("actually_pgm.png")
+    writeFile(path, "P5\n2 1\n255\n" & "\x00\xFF")
+    let loaded = loadImage(path)
     removeFile(path)
 
-suite "I/O errors":
-  test "missing file":
+    check loaded.width == 2
+    check loaded[1, 0].r == 255
+
+  test "missing files raise IOError":
     expect IOError:
-      discard loadImage(tempPath("does_not_exist.pgm"))
+      discard loadImage(tempPath("does_not_exist.png"))
 
-  test "unsupported magic":
-    let path = tempPath("bad_magic.pgm")
-    writeFile(path, "P9\n1 1\n255\n")
+  test "garbage raises IOError":
+    let path = tempPath("garbage.png")
+    writeFile(path, "this is definitely not an image")
     expect IOError:
       discard loadImage(path)
     removeFile(path)
 
-  test "truncated raster":
-    let path = tempPath("truncated.pgm")
-    writeFile(path, "P5\n4 4\n255\n" & "abc")
-    expect IOError:
-      discard loadImage(path)
+  test "decodeImageBytes works in memory":
+    let path = tempPath("memory.png")
+    initGrayImage(3, 4).saveImage(path)
+    let bytes = readFile(path)
     removeFile(path)
 
-  test "invalid header dimensions":
-    let path = tempPath("bad_header.pgm")
-    writeFile(path, "P5\n0 4\n255\n")
+    let decoded = decodeImageBytes(bytes)
+    check decoded.height == 3
+    check decoded.width == 4
+
     expect IOError:
-      discard loadImage(path)
+      discard decodeImageBytes("not an image")
+
+
+suite "saving images":
+  test "pixie bitmaps write binary P6 PPM":
+    let path = tempPath("bitmap.ppm")
+    var bitmap = newImage(2, 2)
+    bitmap.fill(rgbx(10, 20, 30, 255))
+    bitmap.saveImage(path)
+    let header = readFile(path)[0 ..< 2]
+    removeFile(path)
+    check header == "P6"
+
+  test "pixie bitmaps write 8-bit P5 PGM":
+    var bitmap = newImage(2, 1)
+    bitmap[0, 0] = rgbx(0, 0, 0, 255)
+    bitmap[1, 0] = rgbx(255, 255, 255, 255)
+    let path = tempPath("bitmap.pgm")
+    bitmap.saveImage(path)
+    let bytes = readFile(path)
     removeFile(path)
 
-suite "Round trip through detection":
-  test "a saved scene still yields the same keypoints":
+    check bytes.startsWith("P5\n2 1\n255\n")
+    check bytes[^2] == char(0)
+    check bytes[^1] == char(255)
+
+  test "float grayscale images can be written as PNG or PGM":
+    let image = blobImage(32)
+    let png = tempPath("gray.png")
+    let pgm = tempPath("gray.pgm")
+    image.saveImage(png)
+    image.saveImage(pgm)
+    let pngOk = fileExists(png)
+    let pgmOk = readFile(pgm).startsWith("P5\n32 32\n255\n")
+    removeFile(png)
+    removeFile(pgm)
+    check pngOk
+    check pgmOk
+
+  test "JPEG output is rejected with a clear error":
+    let path = tempPath("output.jpg")
+    expect IOError:
+      newImage(2, 2).saveImage(path)
+    check not fileExists(path)
+
+  test "missing directories are created":
+    let directory = getTempDir() / "nim_sift_io_nested" / "deeper"
+    let path = directory / "image.png"
+    newImage(2, 2).saveImage(path)
+    check fileExists(path)
+    removeDir(getTempDir() / "nim_sift_io_nested")
+
+
+suite "detection on pixie bitmaps":
+  test "the detector accepts a decoded bitmap":
     let image = blobImage(64)
-    let original = initSIFT().detect(image)
-
-    let path = tempPath("scene.pgm")
+    let path = tempPath("scene.png")
     image.saveImage(path)
-    let reloaded = initSIFT().detect(loadImage(path))
+    let bitmap = loadImage(path)
     removeFile(path)
 
-    check original.len > 0
-    check abs(reloaded.len - original.len) <= 2
-    for kp in reloaded:
+    let fromFloat = initSIFT().detect(image)
+    let fromBitmap = initSIFT().detect(bitmap)
+
+    check fromFloat.len > 0
+    check abs(fromBitmap.len - fromFloat.len) <= 2
+    for kp in fromBitmap:
       var best = Inf
-      for other in original:
+      for other in fromFloat:
         best = min(best, sqrt((kp.x - other.x) ^ 2 + (kp.y - other.y) ^ 2))
       check best < 2.0
+
+  test "matchImages accepts two bitmaps":
+    let image = blobImage(64)
+    let path = tempPath("match.png")
+    image.saveImage(path)
+    let bitmap = loadImage(path)
+    removeFile(path)
+
+    let (kps1, kps2, matches) = initSIFT().matchImages(bitmap, bitmap)
+    check kps1.len == kps2.len
+    check matches.len > 0
+
+  test "the template library accepts bitmaps":
+    let image = templateImage(64)
+    let path = tempPath("template.png")
+    image.saveImage(path)
+    let bitmap = loadImage(path)
+    removeFile(path)
+
+    let library = initTemplateLibrary()
+    check library.addTemplate(bitmap, "blob") > 0
+    check library.findBestMatch(bitmap, minMatches = 1).isSome

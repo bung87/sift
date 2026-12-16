@@ -9,9 +9,9 @@
 import std/[math, strformat]
 import sift
 
-proc createTestImage(size = 256): Image =
+proc createTestImage(size = 256): GrayImage =
   ## Blobs at several scales plus a checkerboard corner region.
-  result = initImage(size, size)
+  result = initGrayImage(size, size)
   let quarter = size div 4
   let threeQuarters = 3 * size div 4
   let half = size div 2
@@ -74,7 +74,7 @@ proc main() =
 
   echo "\n1. Creating test image..."
   let image = createTestImage(256)
-  echo &"   Image: {image.w}x{image.h}"
+  echo &"   GrayImage: {image.w}x{image.h}"
 
   echo "\n2. Detecting with the default configuration..."
   let detector = initSIFT()

@@ -46,7 +46,7 @@ suite "Gaussian blur":
     checkImageClose(gaussianBlur(image, 0.0), image)
 
   test "smooths a step edge":
-    var image = initImage(50, 50)
+    var image = initGrayImage(50, 50)
     for y in 0 ..< 50:
       for x in 25 ..< 50:
         image[y, x] = 1.0
@@ -55,7 +55,7 @@ suite "Gaussian blur":
     check blurred[25, 26] < 1.0
 
   test "constant image stays constant":
-    var image = initImage(20, 20)
+    var image = initGrayImage(20, 20)
     image.fill(0.5)
     checkImageClose(gaussianBlur(image, 1.5), image, 1e-12)
 

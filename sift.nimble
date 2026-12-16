@@ -1,8 +1,8 @@
 # Package
 
-version       = "1.1.0"
+version       = "2.0.0"
 author        = "bung87"
-description   = "Scale-Invariant Feature Transform (SIFT) implemented from scratch in Nim, with pixie-based image I/O"
+description   = "Scale-Invariant Feature Transform (SIFT) implemented from scratch in Nim, using pixie images at the I/O boundary"
 license       = "MIT"
 srcDir        = "src"
 bin           = @[]

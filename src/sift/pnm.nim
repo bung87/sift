@@ -32,7 +32,7 @@ proc readInt(data: string, pos: var int): int =
     raise newException(IOError, "unexpected end of PNM header")
   parseInt(token)
 
-proc parsePnm*(data: string): Image =
+proc parsePnm*(data: string): GrayImage =
   ## Decode a PGM (P2/P5) or PPM (P3/P6) raster into normalized grayscale.
   var pos = 0
   let magic = readToken(data, pos)
@@ -77,7 +77,7 @@ proc parsePnm*(data: string): Image =
       samples[i] = float64(readInt(data, pos))
 
   let scale = 1.0 / float64(maxVal)
-  result = initImage(height, width)
+  result = initGrayImage(height, width)
   if channels == 1:
     for i in 0 ..< width * height:
       result.data[i] = samples[i] * scale
@@ -87,13 +87,13 @@ proc parsePnm*(data: string): Image =
                         greenWeight * samples[i * 3 + 1] +
                         blueWeight * samples[i * 3 + 2]) * scale
 
-proc loadPnm*(path: string): Image =
+proc loadPnm*(path: string): GrayImage =
   ## Load a PGM (P2/P5) or PPM (P3/P6) file as normalized grayscale.
   if not fileExists(path):
     raise newException(IOError, "image not found: " & path)
   parsePnm(readFile(path))
 
-proc quantize8*(image: Image, normalize = true): seq[uint8] =
+proc quantize8*(image: GrayImage, normalize = true): seq[uint8] =
   ## Quantize float samples to 8-bit values.
   ##
   ## With `normalize = true`, values in [0, 1] are scaled to 0..255; values
@@ -114,7 +114,7 @@ proc quantize8*(image: Image, normalize = true): seq[uint8] =
     let v = (image.data[i] + shift) * scale
     result[i] = uint8(int(clampf(roundHalfEven(v), 0.0, 255.0)))
 
-proc savePgm*(image: Image, path: string, normalize = true) =
+proc savePgm*(image: GrayImage, path: string, normalize = true) =
   ## Write a grayscale PGM (P5) file.
   let parent = parentDir(path)
   if parent.len > 0 and not dirExists(parent):
