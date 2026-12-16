@@ -1,0 +1,4 @@
+# Only needed to regenerate tests/data/reference.json from the upstream
+# Python implementation; the Nim library and its tests have no Python deps.
+numpy==2.5.5
+scipy==1.18.1

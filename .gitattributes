@@ -1,0 +1,6 @@
+# Normalize line endings; keep the parity fixture byte-stable.
+* text=auto eol=lf
+*.nim text eol=lf
+*.json text eol=lf
+*.pgm binary
+*.ppm binary
