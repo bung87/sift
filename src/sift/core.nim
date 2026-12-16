@@ -1,11 +1,7 @@
 ## Shared numeric primitives for the SIFT implementation.
 ##
-## The original Python project relies on NumPy arrays.  This port keeps a
-## deliberately small, dependency-free image type instead: a flat
-## `seq[float64]` plus width/height, indexed as `image[y, x]`.
-##
-## Keeping this layer explicit (instead of pulling in a tensor library) makes
-## the algorithm itself as readable as the reference implementation.
+## The image type is a flat `seq[float64]` plus width/height, indexed as
+## `image[y, x]`.
 
 import std/math
 

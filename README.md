@@ -1,17 +1,14 @@
 # SIFT — Scale-Invariant Feature Transform in Nim
 
 A from-scratch port of [DataEdd/SIFT](https://github.com/DataEdd/SIFT) to idiomatic
-Nim. The whole package has **no external dependencies** — no graphics library,
-no OpenCV, no Arraymancer, just the standard library. The full pipeline is
-implemented: Gaussian scale space, Difference of Gaussians, sub-pixel keypoint
-localization, orientation assignment, 128-D descriptors and descriptor matching
-with Lowe's ratio test.
+Nim, using only the Nim standard library. The full pipeline is implemented:
+Gaussian scale space, Difference of Gaussians, sub-pixel keypoint localization,
+orientation assignment, 128-D descriptors and descriptor matching with Lowe's
+ratio test.
 
-The numerical pipeline works on `GrayImage` (a flat `seq[float64]` in `[0, 1]`)
-or on raw pixel buffers (`openArray[uint8]` / `openArray[float64]` with
-height, width and channels). The package performs no image decoding or file
-I/O at all — callers pass a `GrayImage` or raw pixel buffers produced by their
-own decoder.
+The pipeline works on `GrayImage` (a flat `seq[float64]` in `[0, 1]`) or on raw
+pixel buffers (`openArray[uint8]` / `openArray[float64]` with height, width and
+channels), produced by the caller's own decoder.
 
 ```nim
 import sift
@@ -24,7 +21,7 @@ echo keypoints.len, " keypoints, ", descriptors.len, " descriptors"
 
 ## Installation
 
-Nim 2.0 or newer. No external packages are required.
+Nim 2.0 or newer.
 
 ```sh
 nimble install            # or add this directory to your path
@@ -32,28 +29,6 @@ nimble install            # or add this directory to your path
 
 Import the umbrella module `sift`, or a specific stage module
 (`sift/gaussian`, `sift/descriptors`, ...).
-
-## No graphics-library dependency
-
-Nothing in `sift` imports a graphics or image-decoding library. All modules —
-`sift/sift`, `sift/core`, `sift/config`, `preprocessing`, `gaussian`, `dog`,
-`keypoints`, `orientation`, `descriptors`, `matching` and `template_library` — are pure Nim + stdlib and
-build with `--noNimblePath`. There is no image-file or rendering code in the
-package at all.
-
-Two ways to feed image samples in:
-
-```nim
-# 1. A GrayImage (float64, values normally in [0, 1])
-let (kps, desc) = initSIFT().detectAndCompute(grayImage)
-
-# 2. An interleaved pixel buffer from any decoder (uint8 or float64, 1/3/4 channels)
-let (kps, desc) = initSIFT().detectAndCompute(rgbSamples, height, width, channels = 3)
-```
-
-A consumer that wants JPEG/PNG/PGM decoding and visualization supplies its own
-decoder and converts to `GrayImage` (or a raw sample buffer) — for example FrameSeek
-does this in its own `imageio.nim` (pixie + a small netpbm decoder).
 
 ## Quick start
 
@@ -144,7 +119,7 @@ original.
 
 `TemplateLibrary` stores descriptors for several template images and searches a
 query image against all of them, sorted by confidence. It works on `GrayImage`
-(or raw pixel buffers); no image files are needed.
+(or raw pixel buffers).
 
 ```nim
 import sift
@@ -161,8 +136,7 @@ library.save("templates.nimsift")
 let restored = fromFile("templates.nimsift")
 ```
 
-Persistence uses a small self-describing binary format (the Python version
-pickles, which is not portable).
+Persistence uses a small self-describing binary format.
 
 ## Image input
 
@@ -171,14 +145,9 @@ pickles, which is not portable).
   `initGrayImage(data, height, width)` help build one.
 - Raw sample buffers: `detectAndCompute(samples, height, width, channels)` and
   `detect(...)` accept `openArray[uint8]` or `openArray[float64]` with 1, 3 or
-  4 interleaved channels. The whole pipeline runs in float64 so the scale space
-  and DoG responses keep enough precision for sub-pixel localization.
-
-Why float64 internally: an 8-bit grayscale buffer has a quantization step of
-1/255 ≈ 0.0039, while DoG responses are typically 0.01–0.04. Quantizing the
-pyramid to 8 bits leaves only a handful of levels for the DoG, breaking extrema
-comparisons and Taylor sub-pixel refinement. The caller's bitmap can stay 8-bit
-(or anything else) at the boundary.
+  4 interleaved channels. The pipeline runs in float64 internally because
+  8-bit quantization (step 1/255 ≈ 0.0039) is too coarse for DoG responses
+  (typically 0.01–0.04) and Taylor sub-pixel refinement.
 
 ## Performance
 
@@ -212,10 +181,9 @@ nimble test
 `tests/data/reference.json`, generated from the original NumPy/SciPy code by
 `tools/reference.py`. It checks pyramid shapes, sigmas, pixel samples, DoG
 values, every keypoint field, descriptor norms and values, and the match list
-to ~1e-7 relative error. The fixture is committed, so running the tests only
-needs Nim.
+to ~1e-7 relative error.
 
-To regenerate it (Python is required only for this step):
+To regenerate the fixture (requires Python):
 
 ```sh
 python3 -m venv .venv
@@ -270,7 +238,3 @@ tools/reference.py         regenerates the parity fixture
 
 MIT. See [LICENSE](LICENSE): the original Python implementation is copyright
 Aditya Joshi, the Nim port is copyright its contributors.
-
-The upstream Python checkout (`upstream/`) and the Python virtual environment
-(`tools/reference.py` uses them to regenerate the parity fixture) are
-deliberately not committed.

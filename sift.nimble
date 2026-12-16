@@ -2,7 +2,7 @@
 
 version       = "3.0.0"
 author        = "bung87"
-description   = "Scale-Invariant Feature Transform (SIFT) implemented from scratch in pure Nim, with no graphics-library dependency"
+description   = "Scale-Invariant Feature Transform (SIFT) implemented from scratch in Nim"
 license       = "MIT"
 srcDir        = "src"
 bin           = @[]

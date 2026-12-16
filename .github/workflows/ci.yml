@@ -20,10 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: jiro4989/setup-nim-action@v2
+      - uses: treeform/setup-nim-action@v6
         with:
-          nim-version: '2.2.x'
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          nim-version: '2.2.14'
 
       - name: Run tests
         run: nimble test

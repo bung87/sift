@@ -1,9 +1,8 @@
 ## SIFT — Scale-Invariant Feature Transform.
 ##
 ## A Nim port of https://github.com/DataEdd/SIFT (pure NumPy/SciPy
-## implementation).  The numerical pipeline is dependency-free and works on
-## `GrayImage` (float64) or raw pixel buffers; image decoding and encoding are
-## left to the caller.
+## implementation). The pipeline works on `GrayImage` (float64) or raw pixel
+## buffers; image decoding and encoding are left to the caller.
 ##
 ## Quick start:
 ##

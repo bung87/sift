@@ -3,8 +3,7 @@
 ## Mirrors `sift/template_library.py`: store descriptors for several template
 ## images, then search a query image against all of them.
 ##
-## Persistence uses a small self-describing binary format instead of Python's
-## pickle (which would not be portable to Nim).
+## Persistence uses a small self-describing binary format.
 
 import std/[tables, options, algorithm]
 import ./core

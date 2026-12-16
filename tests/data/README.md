@@ -1,7 +1,6 @@
 # Parity fixture
 
-`reference.json` is generated from the original Python implementation and is
-committed so the Nim test suite does not need Python, NumPy or SciPy.
+`reference.json` is generated from the original Python implementation.
 
 It contains, for the deterministic 128×128 blob image:
 
