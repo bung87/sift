@@ -4,6 +4,8 @@
 ## descriptors and matching behind a single `SIFT` object, mirroring
 ## `sift/sift.py` in the reference project.
 
+import std/cpuinfo
+
 import ./core
 import ./config
 import ./preprocessing
@@ -21,8 +23,8 @@ type
     ## `detect` followed by `compute` on the same image reuses the scale-space
     ## pyramid; `detectAndCompute` always starts fresh.
     config*: SIFTConfig
-    gaussianPyramidCache: seq[seq[Image]]
-    preprocessedCache: Image
+    gaussianPyramidCache: seq[seq[GrayImage]]
+    preprocessedCache: GrayImage
     hasPyramidCache: bool
 
 proc initSIFT*(config = newSIFTConfig()): SIFT =
@@ -34,7 +36,7 @@ proc withConfig*(sift: SIFT, config: SIFTConfig): SIFT =
   ## New detector with a different configuration.
   initSIFT(config)
 
-proc detect*(sift: SIFT, image: Image): seq[Keypoint] =
+proc detect*(sift: SIFT, image: GrayImage): seq[Keypoint] =
   ## Detect keypoints and assign orientations.
   let preprocessed = preprocess(
     image, sift.config.normalizeInput, sift.config.denoiseSigma)
@@ -56,21 +58,21 @@ proc detect*(sift: SIFT, image: Image): seq[Keypoint] =
 
 proc detect*(
   sift: SIFT,
-  pixels: openArray[float64], height, width, channels: int,
+  samples: openArray[float64], height, width, channels: int,
 ): seq[Keypoint] =
-  ## Detect on an interleaved RGB/RGBA/gray pixel buffer.
-  sift.detect(toGrayscale(pixels, height, width, channels))
+  ## Detect on an interleaved RGB/RGBA/gray sample buffer.
+  sift.detect(toGrayscale(samples, height, width, channels))
 
 proc detect*(
   sift: SIFT,
-  pixels: openArray[uint8], height, width, channels: int,
+  samples: openArray[uint8], height, width, channels: int,
 ): seq[Keypoint] =
-  ## Detect on an 8-bit interleaved pixel buffer.
-  sift.detect(toGrayscale(pixels, height, width, channels))
+  ## Detect on an 8-bit interleaved sample buffer.
+  sift.detect(toGrayscale(samples, height, width, channels))
 
 proc compute*(
   sift: SIFT,
-  image: Image,
+  image: GrayImage,
   keypoints: seq[Keypoint],
 ): DescriptorSet =
   ## Descriptors for the given keypoints.
@@ -80,7 +82,7 @@ proc compute*(
   if keypoints.len == 0:
     return @[]
 
-  var gaussianPyramid: seq[seq[Image]]
+  var gaussianPyramid: seq[seq[GrayImage]]
   if sift.hasPyramidCache:
     gaussianPyramid = sift.gaussianPyramidCache
   else:
@@ -92,22 +94,30 @@ proc compute*(
 
 proc detectAndCompute*(
   sift: SIFT,
-  image: Image,
+  image: GrayImage,
+  threaded = false,
 ): tuple[keypoints: seq[Keypoint], descriptors: DescriptorSet] =
-  ## Full pipeline in one call.
+  ## Full pipeline in one call. With `threaded = true` the Gaussian blur
+  ## passes, gradient computation and octave keypoint detection use worker
+  ## threads (GCD on Apple platforms, octave threads are portable).
+  let threads = if threaded: countProcessors() else: 1
   let preprocessed = preprocess(
     image, sift.config.normalizeInput, sift.config.denoiseSigma)
   let stats = computeImageStats(preprocessed)
 
   let (gaussianPyramid, sigmasPerOctave) =
-    buildGaussianPyramid(preprocessed, sift.config)
+    buildGaussianPyramid(preprocessed, sift.config, threaded = threaded)
   let dogPyramid = buildDogPyramid(gaussianPyramid)
 
   var keypoints = detectKeypoints(
-    dogPyramid, gaussianPyramid, sigmasPerOctave, sift.config, stats.stdDev)
-  keypoints = assignOrientations(keypoints, gaussianPyramid, sift.config)
+    dogPyramid, gaussianPyramid, sigmasPerOctave, sift.config, stats.stdDev,
+    threads)
+  var gradientCache = initGradientCache(gaussianPyramid, threads)
+  keypoints = assignOrientations(keypoints, gaussianPyramid, sift.config,
+      gradientCache)
 
-  let descriptors = computeDescriptors(keypoints, gaussianPyramid, sift.config)
+  let descriptors = computeDescriptors(keypoints, gaussianPyramid,
+      sift.config, gradientCache)
 
   sift.gaussianPyramidCache = @[]
   sift.hasPyramidCache = false
@@ -116,17 +126,19 @@ proc detectAndCompute*(
 
 proc detectAndCompute*(
   sift: SIFT,
-  pixels: openArray[float64], height, width, channels: int,
+  samples: openArray[float64], height, width, channels: int,
+  threaded = false,
 ): tuple[keypoints: seq[Keypoint], descriptors: DescriptorSet] =
-  ## Full pipeline on an interleaved RGB/RGBA/gray pixel buffer.
-  sift.detectAndCompute(toGrayscale(pixels, height, width, channels))
+  ## Full pipeline on an interleaved RGB/RGBA/gray sample buffer.
+  sift.detectAndCompute(toGrayscale(samples, height, width, channels), threaded)
 
 proc detectAndCompute*(
   sift: SIFT,
-  pixels: openArray[uint8], height, width, channels: int,
+  samples: openArray[uint8], height, width, channels: int,
+  threaded = false,
 ): tuple[keypoints: seq[Keypoint], descriptors: DescriptorSet] =
-  ## Full pipeline on an 8-bit interleaved pixel buffer.
-  sift.detectAndCompute(toGrayscale(pixels, height, width, channels))
+  ## Full pipeline on an 8-bit interleaved sample buffer.
+  sift.detectAndCompute(toGrayscale(samples, height, width, channels), threaded)
 
 proc match*(
   sift: SIFT,
@@ -139,7 +151,7 @@ proc match*(
 
 proc matchImages*(
   sift: SIFT,
-  image1, image2: Image,
+  image1, image2: GrayImage,
   ratioThreshold = 0.75,
   crossCheck = false,
 ): tuple[keypoints1: seq[Keypoint], keypoints2: seq[Keypoint], matches: seq[Match]] =

@@ -1,8 +1,8 @@
 # Package
 
-version       = "1.0.0"
+version       = "3.0.0"
 author        = "bung87"
-description   = "Scale-Invariant Feature Transform (SIFT) implemented from scratch in dependency-free Nim"
+description   = "Scale-Invariant Feature Transform (SIFT) implemented from scratch in pure Nim, with no graphics-library dependency"
 license       = "MIT"
 srcDir        = "src"
 bin           = @[]

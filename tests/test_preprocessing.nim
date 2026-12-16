@@ -42,29 +42,29 @@ suite "Grayscale conversion":
 
 suite "Normalization":
   test "uint8 range":
-    let image = initImage([0'u8, 128, 255], 1, 3)
+    let image = initGrayImage([0'u8, 128, 255], 1, 3)
     let normalized = normalize(image)
     check normalized[0, 0] == 0.0
     check approx(normalized[0, 1], 128.0 / 255.0)
     check normalized[0, 2] == 1.0
 
   test "already normalized stays unchanged":
-    let image = initImage([0.0, 0.5, 1.0], 1, 3)
+    let image = initGrayImage([0.0, 0.5, 1.0], 1, 3)
     checkImageClose(normalize(image), image)
 
   test "float 0..255 range":
-    let image = initImage([0.0, 127.5, 255.0], 1, 3)
+    let image = initGrayImage([0.0, 127.5, 255.0], 1, 3)
     let normalized = normalize(image)
     check normalized[0, 1] == 0.5
     check normalized[0, 2] == 1.0
 
   test "16-bit range":
-    let image = initImage([0.0, 32767.5, 65535.0], 1, 3)
+    let image = initGrayImage([0.0, 32767.5, 65535.0], 1, 3)
     let normalized = normalize(image)
     check approx(normalized[0, 1], 0.5, 1e-9)
 
   test "black image":
-    let image = initImage(10, 10)
+    let image = initGrayImage(10, 10)
     let normalized = normalize(image)
     for value in normalized.data:
       check value == 0.0
@@ -80,7 +80,7 @@ suite "Denoising":
     check denoised.stdDev < noisy.stdDev
 
   test "preserves a step edge":
-    var image = initImage(50, 50)
+    var image = initGrayImage(50, 50)
     for y in 0 ..< 50:
       for x in 25 ..< 50:
         image[y, x] = 1.0
@@ -112,7 +112,7 @@ suite "Preprocess pipeline":
     let result = preprocess(image, normalizeInput = false)
     check result.minMax().max > 1.0
 
-suite "Image statistics":
+suite "GrayImage statistics":
   test "mean, std, min and max":
     let image = randomImage(100, seed = 4)
     let stats = computeImageStats(image)

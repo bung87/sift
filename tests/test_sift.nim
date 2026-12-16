@@ -48,7 +48,7 @@ suite "SIFT detector":
 
   test "uniform image produces no keypoints":
     let detector = initSIFT()
-    var image = initImage(100, 100)
+    var image = initGrayImage(100, 100)
     image.fill(0.5)
     let (keypoints, descriptors) = detector.detectAndCompute(image)
     check keypoints.len == 0

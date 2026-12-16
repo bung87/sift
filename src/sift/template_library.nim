@@ -6,16 +6,14 @@
 ## Persistence uses a small self-describing binary format instead of Python's
 ## pickle (which would not be portable to Nim).
 
-import std/[tables, options, os, strutils, algorithm]
+import std/[tables, options, algorithm]
 import ./core
 import ./config
 import ./matching
 import ./sift
-import ./io
 
 const
   LibraryMagic = "NIMSIFT1"
-  DefaultImageExtensions = @[".pgm", ".ppm", ".pnm"]
 
 type
   TemplateMatch* = object
@@ -73,7 +71,7 @@ proc contains*(library: TemplateLibrary, name: string): bool =
 
 proc addTemplate*(
   library: TemplateLibrary,
-  image: Image,
+  image: GrayImage,
   name: string,
   metadata = initTable[string, string](),
 ): int =
@@ -121,7 +119,7 @@ proc clear*(library: TemplateLibrary) =
 
 proc findMatches*(
   library: TemplateLibrary,
-  queryImage: Image,
+  queryImage: GrayImage,
   minMatches = 10,
   ratioThreshold = 0.75,
   keypointRatio = none(float64),
@@ -184,7 +182,7 @@ proc findMatches*(
 
 proc findBestMatch*(
   library: TemplateLibrary,
-  queryImage: Image,
+  queryImage: GrayImage,
   minMatches = 10,
   ratioThreshold = 0.75,
   keypointRatio = none(float64),
@@ -193,49 +191,6 @@ proc findBestMatch*(
   let matches = library.findMatches(
     queryImage, minMatches, ratioThreshold, keypointRatio)
   if matches.len == 0: none(TemplateMatch) else: some(matches[0])
-
-proc tryAddTemplate(
-  library: TemplateLibrary,
-  path, name: string,
-  results: var Table[string, int],
-) =
-  try:
-    let image = loadImage(path)
-    var metadata = initTable[string, string]()
-    metadata["sourcePath"] = path
-    results[name] = library.addTemplate(image, name, metadata)
-  except CatchableError as error:
-    stderr.writeLine("Warning: failed to load " & path & ": " & error.msg)
-
-proc addTemplatesFromFolder*(
-  library: TemplateLibrary,
-  folderPath: string,
-  extensions = DefaultImageExtensions,
-  recursive = false,
-): Table[string, int] =
-  ## Add every matching image in a folder.
-  ##
-  ## Template names come from file names (relative paths when recursive).
-  ## Returns a table of name -> keypoint count.  Files that fail to load are
-  ## reported on stderr and skipped.
-  if not dirExists(folderPath):
-    raise newException(ValueError, "not a directory: " & folderPath)
-
-  result = initTable[string, int]()
-
-  if recursive:
-    for path in walkDirRec(folderPath):
-      let ext = splitFile(path).ext.toLowerAscii
-      if ext in extensions:
-        let relative = relativePath(path, folderPath)
-        tryAddTemplate(library, path, changeFileExt(relative, ""), result)
-  else:
-    for kind, path in walkDir(folderPath):
-      if kind != pcFile:
-        continue
-      let (_, name, ext) = splitFile(path)
-      if ext.toLowerAscii in extensions:
-        tryAddTemplate(library, path, name, result)
 
 # ---------------------------------------------------------------------------
 # Persistence

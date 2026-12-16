@@ -1,24 +1,30 @@
-# SIFT — Scale-Invariant Feature Transform in pure Nim
+# SIFT — Scale-Invariant Feature Transform in Nim
 
-A from-scratch port of [DataEdd/SIFT](https://github.com/DataEdd/SIFT) to idiomatic,
-dependency-free Nim. No OpenCV, no Arraymancer, no numeric packages — just the
-standard library. The full pipeline is implemented: Gaussian scale space,
-Difference of Gaussians, sub-pixel keypoint localization, orientation
-assignment, 128-D descriptors and descriptor matching with Lowe's ratio test.
+A from-scratch port of [DataEdd/SIFT](https://github.com/DataEdd/SIFT) to idiomatic
+Nim. The whole package has **no external dependencies** — no graphics library,
+no OpenCV, no Arraymancer, just the standard library. The full pipeline is
+implemented: Gaussian scale space, Difference of Gaussians, sub-pixel keypoint
+localization, orientation assignment, 128-D descriptors and descriptor matching
+with Lowe's ratio test.
+
+The numerical pipeline works on `GrayImage` (a flat `seq[float64]` in `[0, 1]`)
+or on raw pixel buffers (`openArray[uint8]` / `openArray[float64]` with
+height, width and channels). The package performs no image decoding or file
+I/O at all — callers pass a `GrayImage` or raw pixel buffers produced by their
+own decoder.
 
 ```nim
 import sift
 
-let image = loadImage("photo.pgm")
 let detector = initSIFT()
-let (keypoints, descriptors) = detector.detectAndCompute(image)
+let (keypoints, descriptors) = detector.detectAndCompute(grayImage)
 
 echo keypoints.len, " keypoints, ", descriptors.len, " descriptors"
 ```
 
 ## Installation
 
-Nim 2.0 or newer; nothing else is required.
+Nim 2.0 or newer. No external packages are required.
 
 ```sh
 nimble install            # or add this directory to your path
@@ -27,36 +33,47 @@ nimble install            # or add this directory to your path
 Import the umbrella module `sift`, or a specific stage module
 (`sift/gaussian`, `sift/descriptors`, ...).
 
+## No graphics-library dependency
+
+Nothing in `sift` imports a graphics or image-decoding library. All modules —
+`sift/sift`, `sift/core`, `sift/config`, `preprocessing`, `gaussian`, `dog`,
+`keypoints`, `orientation`, `descriptors`, `matching` and `template_library` — are pure Nim + stdlib and
+build with `--noNimblePath`. There is no image-file or rendering code in the
+package at all.
+
+Two ways to feed image samples in:
+
+```nim
+# 1. A GrayImage (float64, values normally in [0, 1])
+let (kps, desc) = initSIFT().detectAndCompute(grayImage)
+
+# 2. An interleaved pixel buffer from any decoder (uint8 or float64, 1/3/4 channels)
+let (kps, desc) = initSIFT().detectAndCompute(rgbSamples, height, width, channels = 3)
+```
+
+A consumer that wants JPEG/PNG/PGM decoding and visualization supplies its own
+decoder and converts to `GrayImage` (or a raw sample buffer) — for example FrameSeek
+does this in its own `imageio.nim` (pixie + a small netpbm decoder).
+
 ## Quick start
 
 ```nim
+import std/options
 import sift
 
-# 1. Load an image (PGM/PPM) as normalized grayscale
-let image = loadImage("scene.pgm")
-
-# 2. Detect and describe
+# `scene` is a GrayImage (float64, values in [0, 1]) from your own decoder.
 let detector = initSIFT()
-let (keypoints, descriptors) = detector.detectAndCompute(image)
-
+let (keypoints, descriptors) = detector.detectAndCompute(scene)
 for kp in keypoints:
   echo kp.x, " ", kp.y, " scale=", kp.scale, " angle=", kp.orientation
 
-# 3. Match two images
-let (kps1, kps2, matches) = detector.matchImages(image, loadImage("template.pgm"))
+# Match two images (GrayImage or raw pixel buffers)
+let (kps1, kps2, matches) = detector.matchImages(scene, template)
 let (points1, points2) = detector.getMatchedPoints(kps1, kps2, matches)
 ```
 
-`Image` is a flat `seq[float64]` with `h`/`w` and `image[y, x]` indexing. Values
-are expected in `[0, 1]` unless `normalizeInput = false`. Raw pixel buffers are
-accepted directly, so no decoder is needed when the pixels come from a game
-engine, a camera SDK or a GUI toolkit:
-
-```nim
-# Interleaved RGB, RGBA, grayscale — float64 or uint8
-let (keypoints, descriptors) =
-  detector.detectAndCompute(rgbPixels, height, width, channels = 3)
-```
+`GrayImage` is a flat `seq[float64]` with `h`/`w` and `image[y, x]` indexing,
+in `[0, 1]` unless `normalizeInput = false`.
 
 ## Pipeline
 
@@ -75,8 +92,7 @@ Each stage can be used on its own. For example, to inspect the scale space:
 ```nim
 import sift
 
-let image = preprocess(loadImage("scene.pgm"))
-let (pyramid, sigmas) = buildGaussianPyramid(image, newSIFTConfig())
+let (pyramid, sigmas) = buildGaussianPyramid(grayImage, newSIFTConfig())
 let dog = buildDogPyramid(pyramid)
 
 echo "octaves: ", pyramid.len, ", scales: ", pyramid[0].len
@@ -127,41 +143,66 @@ original.
 ## Template library
 
 `TemplateLibrary` stores descriptors for several template images and searches a
-query image against all of them, sorted by confidence.
+query image against all of them, sorted by confidence. It works on `GrayImage`
+(or raw pixel buffers); no image files are needed.
 
 ```nim
 import sift
 
 let library = initTemplateLibrary()
-discard library.addTemplate(loadImage("logo_a.pgm"), "logo_a")
-discard library.addTemplate(loadImage("logo_b.pgm"), "logo_b")
+discard library.addTemplate(templateA, "logo_a")
+discard library.addTemplate(templateB, "logo_b")
 
-if library.findBestMatch(loadImage("frame.pgm")).isSome:
-  echo "found: ", library.findBestMatch(loadImage("frame.pgm")).get.templateName
+let best = library.findBestMatch(queryImage, minMatches = 1)
+if best.isSome:
+  echo "found: ", best.get.templateName
 
 library.save("templates.nimsift")
 let restored = fromFile("templates.nimsift")
 ```
 
 Persistence uses a small self-describing binary format (the Python version
-pickles, which is not portable). `addTemplatesFromFolder` accepts `.pgm`/`.ppm`
-files, optionally recursive.
+pickles, which is not portable).
 
-## Image I/O
+## Image input
 
-Nim's standard library has no image decoder, so `sift/io` covers the netpbm
-family:
+- `GrayImage`: `h, w: int`, `data: seq[float64]` row-major, values in `[0, 1]`
+  after preprocessing. `initGrayImage(height, width)` and
+  `initGrayImage(data, height, width)` help build one.
+- Raw sample buffers: `detectAndCompute(samples, height, width, channels)` and
+  `detect(...)` accept `openArray[uint8]` or `openArray[float64]` with 1, 3 or
+  4 interleaved channels. The whole pipeline runs in float64 so the scale space
+  and DoG responses keep enough precision for sub-pixel localization.
 
-- `loadImage(path)` — PGM `P2`/`P5`, PPM `P3`/`P6` (8- and 16-bit), converted
-  to normalized grayscale.
-- `saveImage(image, path)` — writes 8-bit `P5` PGM.
+Why float64 internally: an 8-bit grayscale buffer has a quantization step of
+1/255 ≈ 0.0039, while DoG responses are typically 0.01–0.04. Quantizing the
+pyramid to 8 bits leaves only a handful of levels for the DoG, breaking extrema
+comparisons and Taylor sub-pixel refinement. The caller's bitmap can stay 8-bit
+(or anything else) at the boundary.
 
-Other formats can be decoded by the caller and passed as pixel buffers, or
-loaded into an `Image` by hand via `initImage`.
+## Performance
+
+The pipeline is about six times faster than a direct transliteration of the
+Python code while keeping the same numeric results (the parity suite still
+agrees to ~1e-7). The gains come from precomputed gradients, fewer allocations
+in the keypoint, orientation and descriptor stages, and auto-vectorised
+Gaussian blur passes.
+
+`detectAndCompute` can also spread the work over all cores:
+
+```nim
+let (keypoints, descriptors) =
+  initSIFT().detectAndCompute(grayImage, threaded = true)
+```
+
+Threading parallelises the blur passes, gradient computation and octave
+keypoint detection (GCD on Apple platforms, worker threads elsewhere). Build
+with `--threads:on` (the default with the ORC memory manager in Nim 2.x); the
+output is identical to the single-threaded run.
 
 ## Testing
 
-164 unit tests plus a numerical parity suite:
+Unit tests plus a numerical parity suite:
 
 ```sh
 nimble test
@@ -171,8 +212,8 @@ nimble test
 `tests/data/reference.json`, generated from the original NumPy/SciPy code by
 `tools/reference.py`. It checks pyramid shapes, sigmas, pixel samples, DoG
 values, every keypoint field, descriptor norms and values, and the match list
-to ~1e-7 relative error. The fixture is committed, so running the tests needs
-only Nim.
+to ~1e-7 relative error. The fixture is committed, so running the tests only
+needs Nim.
 
 To regenerate it (Python is required only for this step):
 
@@ -186,7 +227,7 @@ git clone https://github.com/DataEdd/SIFT upstream
 ## Example
 
 ```sh
-nimble example     # builds a synthetic image and prints keypoint statistics
+nimble example     # builds a synthetic image and prints detection statistics
 ```
 
 ## Notes on fidelity
@@ -207,7 +248,7 @@ its quirks:
 
 ```
 src/sift.nim               umbrella module
-src/sift/core.nim          Image type and small numeric helpers
+src/sift/core.nim          GrayImage type and small numeric helpers
 src/sift/config.nim        SIFTConfig, Keypoint, Match, presets
 src/sift/filtering.nim     SciPy-compatible Gaussian filtering
 src/sift/preprocessing.nim grayscale, normalization, denoise, scaling
@@ -219,7 +260,6 @@ src/sift/descriptors.nim   128-D descriptors
 src/sift/matching.nim      distances, k-NN, ratio test, cross-check
 src/sift/sift.nim          high-level SIFT object
 src/sift/template_library.nim multi-template database
-src/sift/io.nim            PGM/PPM reader and writer
 examples/basic_detection.nim
 tests/                     unit tests and parity fixtures
 tools/reference.py         regenerates the parity fixture
@@ -234,4 +274,3 @@ Aditya Joshi, the Nim port is copyright its contributors.
 The upstream Python checkout (`upstream/`) and the Python virtual environment
 (`tools/reference.py` uses them to regenerate the parity fixture) are
 deliberately not committed.
-

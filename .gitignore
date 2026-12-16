@@ -6,18 +6,9 @@ nimcache/
 *.dylib
 *.a
 *.o
-tests/test_all
-tests/test_parity
+tests/test_*
+!tests/test_*.nim
 examples/basic_detection
-
-# Generated example output
-keypoints_output.pgm
-
-# Compiled images, but keep fixtures
-*.pgm
-!tests/data/*.pgm
-!examples/**/*.pgm
-!docs/**/*.pgm
 
 # Auxiliary reference checkout and Python environment
 upstream/

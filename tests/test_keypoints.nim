@@ -8,10 +8,10 @@ import std/[unittest, options]
 import sift
 import ./testutils
 
-proc quadraticDog(): seq[Image] =
+proc quadraticDog(): seq[GrayImage] =
   ## Smooth 3D quadratic with a maximum at (scale 1, y 2, x 2).
   for s in 0 .. 2:
-    var image = initImage(5, 5)
+    var image = initGrayImage(5, 5)
     for y in 0 .. 4:
       for x in 0 .. 4:
         let dx = float64(x - 2)
@@ -20,10 +20,10 @@ proc quadraticDog(): seq[Image] =
         image[y, x] = 1.0 - dx * dx - dy * dy - 0.5 * ds * ds
     result.add image
 
-proc ridgeDog(): seq[Image] =
+proc ridgeDog(): seq[GrayImage] =
   ## Strongly anisotropic peak: a valid maximum but edge-like.
   for s in 0 .. 2:
-    var image = initImage(5, 5)
+    var image = initGrayImage(5, 5)
     for y in 0 .. 4:
       for x in 0 .. 4:
         let dx = float64(x - 2)
@@ -34,25 +34,25 @@ proc ridgeDog(): seq[Image] =
 
 suite "Extrema detection":
   test "finds a lone maximum":
-    var middle = initImage(5, 5)
+    var middle = initGrayImage(5, 5)
     middle[2, 2] = 1.0
-    let octave = @[initImage(5, 5), middle, initImage(5, 5)]
+    let octave = @[initGrayImage(5, 5), middle, initGrayImage(5, 5)]
     let extrema = findExtremaLocations(octave, 1)
     check extrema.len == 1
     check extrema[0].y == 2
     check extrema[0].x == 2
 
   test "finds a lone minimum":
-    var middle = initImage(5, 5)
+    var middle = initGrayImage(5, 5)
     middle[3, 3] = -1.0
-    let octave = @[initImage(5, 5), middle, initImage(5, 5)]
+    let octave = @[initGrayImage(5, 5), middle, initGrayImage(5, 5)]
     let extrema = findExtremaLocations(octave, 1)
     check extrema.len == 1
     check extrema[0].y == 3
     check extrema[0].x == 3
 
   test "ignores flat regions":
-    let flat = initImage(5, 5)
+    let flat = initGrayImage(5, 5)
     let octave = @[flat, flat, flat]
     check findExtremaLocations(octave, 1).len == 0
 
@@ -83,19 +83,19 @@ suite "Localization":
 
 suite "Edge response":
   test "accepts a symmetric blob":
-    var blob = initImage(3, 3)
+    var blob = initGrayImage(3, 3)
     blob[1, 1] = 1.0
     check checkEdgeResponse(@[blob], 0, 1, 1, 10.0)
 
   test "rejects a straight edge":
-    var edge = initImage(3, 3)
+    var edge = initGrayImage(3, 3)
     edge[1, 0] = 1.0
     edge[1, 2] = 1.0
     check not checkEdgeResponse(@[edge], 0, 1, 1, 10.0)
 
   test "stricter edge thresholds reject more":
     # Curvature ratio is 4: accepted with r=10, rejected with r=1.
-    var blob = initImage(3, 3)
+    var blob = initGrayImage(3, 3)
     blob[1, 1] = 1.0
     check checkEdgeResponse(@[blob], 0, 1, 1, 10.0)
     check not checkEdgeResponse(@[blob], 0, 1, 1, 1.0)

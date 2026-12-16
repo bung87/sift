@@ -10,7 +10,7 @@
 import std/math
 
 type
-  Image* = object
+  GrayImage* = object
     ## Dense grayscale image in row-major order, `data[y * w + x]`.
     h*, w*: int
     data*: seq[float64]
@@ -21,54 +21,54 @@ type
 const
   TwoPi* = 2.0 * PI
 
-proc initImage*(height, width: int): Image =
+proc initGrayImage*(height, width: int): GrayImage =
   doAssert height > 0 and width > 0, "image dimensions must be positive"
-  Image(h: height, w: width, data: newSeq[float64](height * width))
+  GrayImage(h: height, w: width, data: newSeq[float64](height * width))
 
-proc initImage*(data: openArray[float64], height, width: int): Image =
+proc initGrayImage*(data: openArray[float64], height, width: int): GrayImage =
   doAssert data.len == height * width, "data length does not match dimensions"
-  Image(h: height, w: width, data: @data)
+  GrayImage(h: height, w: width, data: @data)
 
-proc initImage*(data: openArray[uint8], height, width: int): Image =
+proc initGrayImage*(data: openArray[uint8], height, width: int): GrayImage =
   doAssert data.len == height * width, "data length does not match dimensions"
-  result = initImage(height, width)
+  result = initGrayImage(height, width)
   for i in 0 ..< data.len:
     result.data[i] = float64(data[i])
 
-proc initImage*(data: openArray[int], height, width: int): Image =
+proc initGrayImage*(data: openArray[int], height, width: int): GrayImage =
   doAssert data.len == height * width, "data length does not match dimensions"
-  result = initImage(height, width)
+  result = initGrayImage(height, width)
   for i in 0 ..< data.len:
     result.data[i] = float64(data[i])
 
-proc width*(img: Image): int {.inline.} = img.w
-proc height*(img: Image): int {.inline.} = img.h
+proc width*(img: GrayImage): int {.inline.} = img.w
+proc height*(img: GrayImage): int {.inline.} = img.h
 
-proc `[]`*(img: Image, y, x: int): float64 {.inline.} =
+proc `[]`*(img: GrayImage, y, x: int): float64 {.inline.} =
   img.data[y * img.w + x]
 
-proc `[]=`*(img: var Image, y, x: int, value: float64) {.inline.} =
+proc `[]=`*(img: var GrayImage, y, x: int, value: float64) {.inline.} =
   img.data[y * img.w + x] = value
 
-proc clone*(img: Image): Image =
-  Image(h: img.h, w: img.w, data: img.data)
+proc clone*(img: GrayImage): GrayImage =
+  GrayImage(h: img.h, w: img.w, data: img.data)
 
-proc fill*(img: var Image, value: float64) =
+proc fill*(img: var GrayImage, value: float64) =
   for i in 0 ..< img.data.len:
     img.data[i] = value
 
-proc minMax*(img: Image): tuple[min, max: float64] =
+proc minMax*(img: GrayImage): tuple[min, max: float64] =
   result = (Inf, -Inf)
   for v in img.data:
     if v < result.min: result.min = v
     if v > result.max: result.max = v
 
-proc mean*(img: Image): float64 =
+proc mean*(img: GrayImage): float64 =
   var total = 0.0
   for v in img.data: total += v
   total / float64(img.data.len)
 
-proc stdDev*(img: Image): float64 =
+proc stdDev*(img: GrayImage): float64 =
   ## Population standard deviation (matches NumPy's default, `ddof=0`).
   if img.data.len == 0: return 0.0
   let mu = img.mean
@@ -149,6 +149,6 @@ proc argMin*(values: openArray[float64]): int =
     if values[i] < values[result]:
       result = i
 
-iterator flatIndex*(img: Image): int {.inline.} =
+iterator flatIndex*(img: GrayImage): int {.inline.} =
   for i in 0 ..< img.data.len:
     yield i

@@ -1,4 +1,4 @@
-## Image preprocessing for SIFT.
+## GrayImage preprocessing for SIFT.
 ##
 ## The pipeline is intentionally identical to `sift/preprocessing.py`:
 ##   1. grayscale conversion using Rec. 709 luminosity weights
@@ -16,52 +16,52 @@ const
   greenWeight* = 0.7152
   blueWeight* = 0.0722
 
-proc toGrayscale*(image: Image): Image =
+proc toGrayscale*(image: GrayImage): GrayImage =
   ## Images are already stored as float64 grayscale.
   image.clone()
 
-proc toGrayscale*(pixels: openArray[float64], height, width, channels: int): Image =
+proc toGrayscale*(samples: openArray[float64], height, width, channels: int): GrayImage =
   ## Convert an interleaved RGB/RGBA/gray buffer to grayscale.
   doAssert channels in {1, 3, 4}, "channels must be 1, 3 or 4"
-  doAssert pixels.len == height * width * channels,
+  doAssert samples.len == height * width * channels,
     "pixel buffer length does not match dimensions"
 
-  result = initImage(height, width)
+  result = initGrayImage(height, width)
   case channels
   of 1:
     for i in 0 ..< height * width:
-      result.data[i] = pixels[i]
+      result.data[i] = samples[i]
   of 3, 4:
     for i in 0 ..< height * width:
       let base = i * channels
-      result.data[i] = redWeight * pixels[base] +
-                       greenWeight * pixels[base + 1] +
-                       blueWeight * pixels[base + 2]
+      result.data[i] = redWeight * samples[base] +
+                       greenWeight * samples[base + 1] +
+                       blueWeight * samples[base + 2]
   else:
     discard
 
-proc toGrayscale*(pixels: openArray[uint8], height, width, channels: int): Image =
+proc toGrayscale*(samples: openArray[uint8], height, width, channels: int): GrayImage =
   ## Same as above for 8-bit buffers; values are *not* rescaled, so run
   ## `normalize`/`preprocess` afterwards just like with the Python version.
   doAssert channels in {1, 3, 4}, "channels must be 1, 3 or 4"
-  doAssert pixels.len == height * width * channels,
+  doAssert samples.len == height * width * channels,
     "pixel buffer length does not match dimensions"
 
-  result = initImage(height, width)
+  result = initGrayImage(height, width)
   case channels
   of 1:
     for i in 0 ..< height * width:
-      result.data[i] = float64(pixels[i])
+      result.data[i] = float64(samples[i])
   of 3, 4:
     for i in 0 ..< height * width:
       let base = i * channels
-      result.data[i] = redWeight * float64(pixels[base]) +
-                       greenWeight * float64(pixels[base + 1]) +
-                       blueWeight * float64(pixels[base + 2])
+      result.data[i] = redWeight * float64(samples[base]) +
+                       greenWeight * float64(samples[base + 1]) +
+                       blueWeight * float64(samples[base + 2])
   else:
     discard
 
-proc normalize*(image: Image): Image =
+proc normalize*(image: GrayImage): GrayImage =
   ## Scale values to [0, 1] based on the observed maximum.
   ##
   ## Handles uint8-like [0, 255], uint16-like [0, 65535], already-normalized
@@ -71,7 +71,7 @@ proc normalize*(image: Image): Image =
     if v > maxVal: maxVal = v
 
   if maxVal <= 0.0:
-    result = initImage(image.h, image.w)
+    result = initGrayImage(image.h, image.w)
     return
 
   var scale = 1.0
@@ -84,21 +84,21 @@ proc normalize*(image: Image): Image =
   else:
     scale = 1.0 / maxVal
 
-  result = initImage(image.h, image.w)
+  result = initGrayImage(image.h, image.w)
   for i in 0 ..< image.data.len:
     result.data[i] = image.data[i] * scale
 
-proc denoise*(image: Image, sigma: float64): Image =
+proc denoise*(image: GrayImage, sigma: float64): GrayImage =
   ## Optional Gaussian pre-blur for noisy inputs.
   if sigma <= 0.0:
     return image.clone()
   gaussianFilter(image, sigma)
 
 proc preprocess*(
-  image: Image,
+  image: GrayImage,
   normalizeInput = true,
   denoiseSigma = none(float64),
-): Image =
+): GrayImage =
   ## Complete preprocessing pipeline for SIFT.
   result = toGrayscale(image)
   if normalizeInput:
@@ -107,22 +107,22 @@ proc preprocess*(
     result = denoise(result, denoiseSigma.get)
 
 proc preprocess*(
-  pixels: openArray[float64],
+  samples: openArray[float64],
   height, width, channels: int,
   normalizeInput = true,
   denoiseSigma = none(float64),
-): Image =
+): GrayImage =
   ## Preprocess an interleaved RGB/RGBA/gray buffer directly.
-  preprocess(toGrayscale(pixels, height, width, channels), normalizeInput, denoiseSigma)
+  preprocess(toGrayscale(samples, height, width, channels), normalizeInput, denoiseSigma)
 
 proc preprocess*(
-  pixels: openArray[uint8],
+  samples: openArray[uint8],
   height, width, channels: int,
   normalizeInput = true,
   denoiseSigma = none(float64),
-): Image =
+): GrayImage =
   ## Preprocess an 8-bit interleaved buffer directly.
-  preprocess(toGrayscale(pixels, height, width, channels), normalizeInput, denoiseSigma)
+  preprocess(toGrayscale(samples, height, width, channels), normalizeInput, denoiseSigma)
 
 type
   ImageStats* = object
@@ -132,7 +132,7 @@ type
     minVal*: float64
     maxVal*: float64
 
-proc computeImageStats*(image: Image): ImageStats =
+proc computeImageStats*(image: GrayImage): ImageStats =
   let (lo, hi) = image.minMax()
   ImageStats(
     mean: image.mean,
@@ -141,7 +141,7 @@ proc computeImageStats*(image: Image): ImageStats =
     maxVal: hi,
   )
 
-proc upscaleImage*(image: Image, factor: int = 2): Image =
+proc upscaleImage*(image: GrayImage, factor: int = 2): GrayImage =
   ## Bilinear upscale compatible with `scipy.ndimage.zoom(..., order=1)`.
   ##
   ## SciPy's non-grid mode aligns the image corners: output index `i` maps to
@@ -151,7 +151,7 @@ proc upscaleImage*(image: Image, factor: int = 2): Image =
 
   let outH = int(roundHalfEven(float64(image.h * factor)))
   let outW = int(roundHalfEven(float64(image.w * factor)))
-  result = initImage(outH, outW)
+  result = initGrayImage(outH, outW)
 
   let yScale = if outH > 1: float64(image.h - 1) / float64(outH - 1) else: 0.0
   let xScale = if outW > 1: float64(image.w - 1) / float64(outW - 1) else: 0.0
@@ -177,12 +177,12 @@ proc upscaleImage*(image: Image, factor: int = 2): Image =
           value += wy * wx * image[yy, xx]
       result[oy, ox] = value
 
-proc downscaleImage*(image: Image, factor: int = 2): Image =
+proc downscaleImage*(image: GrayImage, factor: int = 2): GrayImage =
   ## Sub-sample an image (`image[::factor, ::factor]`).
   doAssert factor >= 1, "downscale factor must be at least 1"
   let outH = (image.h + factor - 1) div factor
   let outW = (image.w + factor - 1) div factor
-  result = initImage(outH, outW)
+  result = initGrayImage(outH, outW)
   for y in 0 ..< outH:
     let sy = y * factor
     for x in 0 ..< outW:
